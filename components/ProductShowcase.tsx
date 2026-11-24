@@ -125,7 +125,7 @@ export default function ProductShowcase({
           {filteredProducts.map((product) => {
             const isWishlisted = wishlistIds.includes(product.id);
             const isJustAdded = addedId === product.id;
-            const isSoldOut = !product.inStock;
+            const isSoldOut = !product.inStock || (product.quantity !== undefined && product.quantity <= 0);
 
             return (
               <div

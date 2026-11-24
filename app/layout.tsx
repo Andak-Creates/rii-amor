@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Script from "next/script";
 import { Cormorant_Garamond, Montserrat } from "next/font/google";
 import "./globals.css";
 
@@ -20,7 +21,11 @@ export const metadata: Metadata = {
   description:
     "Explore the Rii Amor Collection — statement animalier prints, lace-up two-piece sets, swimwear, and sculpted silhouettes.",
   icons: {
-    icon: "/images/logo.jpg",
+    icon: [
+      { url: "/images/logo-transparent.png", sizes: "any" },
+      { url: "/images/logo-transparent.png", type: "image/png" },
+    ],
+    apple: "/images/logo-transparent.png",
   },
 };
 
@@ -35,6 +40,10 @@ export default function RootLayout({
       className={`${cormorant.variable} ${montserrat.variable} h-full antialiased`}
     >
       <body className="min-h-full flex flex-col font-sans bg-[#F4EFEA] text-[#1E1B18] selection:bg-[#C9A87C]/30 selection:text-[#1E1B18]">
+        <Script
+          src="https://js.paystack.co/v1/inline.js"
+          strategy="beforeInteractive"
+        />
         {children}
       </body>
     </html>

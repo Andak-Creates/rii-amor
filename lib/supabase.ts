@@ -337,6 +337,67 @@ export async function updateProductInSupabase(
   }
 }
 
+/**
+ * Automatically decrements inventory when an order is placed.
+ * If total stock reaches 0, automatically marks in_stock as false (Sold Out).
+ */
+export async function decrementProductStockForOrder(
+  items: OrderItem[]
+): Promise<void> {
+  if (!SERVICE_KEY || !items.length) return;
+
+  try {
+    const allProducts = await fetchProductsFromSupabase();
+    if (!allProducts) return;
+
+    for (const item of items) {
+      const product = allProducts.find((p) => p.id === item.productId);
+      if (!product) continue;
+
+      let hasChanged = false;
+      let newTotalQuantity = product.quantity;
+      const updatedVariants = product.colorVariants ? [...product.colorVariants] : undefined;
+
+      // 1. If color variant was selected and has tracked quantity
+      if (item.selectedColor && updatedVariants && updatedVariants.length > 0) {
+        const vIdx = updatedVariants.findIndex(
+          (cv) => cv.name.toLowerCase() === item.selectedColor?.toLowerCase()
+        );
+        if (vIdx !== -1) {
+          const variant = updatedVariants[vIdx];
+          if (variant.quantity !== undefined && variant.quantity !== null) {
+            const currentVQty = Number(variant.quantity) || 0;
+            const updatedVQty = Math.max(0, currentVQty - item.quantity);
+            updatedVariants[vIdx] = { ...variant, quantity: updatedVQty };
+            hasChanged = true;
+          }
+        }
+      }
+
+      // 2. Decrement main product quantity if tracked
+      if (newTotalQuantity !== undefined && newTotalQuantity !== null) {
+        const currentQty = Number(newTotalQuantity) || 0;
+        newTotalQuantity = Math.max(0, currentQty - item.quantity);
+        hasChanged = true;
+      }
+
+      // 3. If quantity reaches 0, mark as out of stock
+      const shouldMarkOutOfStock =
+        newTotalQuantity !== undefined && newTotalQuantity <= 0;
+
+      if (hasChanged || shouldMarkOutOfStock) {
+        await updateProductInSupabase(product.id, {
+          ...(newTotalQuantity !== undefined ? { quantity: newTotalQuantity } : {}),
+          ...(updatedVariants ? { colorVariants: updatedVariants } : {}),
+          ...(shouldMarkOutOfStock ? { inStock: false } : {}),
+        });
+      }
+    }
+  } catch (err) {
+    console.error("Error decrementing product stock:", err);
+  }
+}
+
 export function extractStorageFilename(
   imageUrl: string,
   bucket = "product-images"
@@ -503,6 +564,7 @@ export async function uploadImageToSupabaseStorage(
           "Content-Type": mime,
           "Content-Length": String(uint8.byteLength),
           "x-upsert": "true",
+          "cache-control": "public, max-age=31536000, immutable",
           Connection: attempt > 1 ? "close" : "keep-alive",
         },
         body: uint8,
@@ -632,11 +694,17 @@ export async function insertOrderToSupabase(order: Order): Promise<boolean> {
 
 export async function updateOrderStatusInSupabase(
   id: string,
-  status: Order["status"]
+  status: Order["status"],
+  customerNote?: string
 ): Promise<boolean> {
   if (!SERVICE_KEY) return false;
 
   try {
+    const patchPayload: Record<string, unknown> = { status };
+    if (customerNote !== undefined) {
+      patchPayload.customer_note = customerNote;
+    }
+
     const res = await fetch(
       `${SUPABASE_URL}/rest/v1/orders?id=eq.${encodeURIComponent(id)}`,
       {
@@ -645,7 +713,7 @@ export async function updateOrderStatusInSupabase(
           ...getHeaders(),
           Prefer: "return=minimal",
         },
-        body: JSON.stringify({ status }),
+        body: JSON.stringify(patchPayload),
       }
     );
     return res.ok;

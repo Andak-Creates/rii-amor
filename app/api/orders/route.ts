@@ -4,7 +4,13 @@ import {
   fetchOrdersFromSupabase,
   insertOrderToSupabase,
   updateOrderStatusInSupabase,
+  decrementProductStockForOrder,
 } from "@/lib/supabase";
+import {
+  sendCustomerOrderConfirmation,
+  sendStoreNewOrderAlert,
+  sendCustomerStatusUpdateEmail,
+} from "@/lib/resend";
 
 function generateOrderNumber(): string {
   const now = new Date();
@@ -67,6 +73,30 @@ export async function POST(request: Request) {
       console.warn("Supabase order insert failed; returning order response.");
     }
 
+    // Automatically decrement product stock and mark out-of-stock if 0
+    decrementProductStockForOrder(order.items).catch((err) =>
+      console.error("Failed to decrement inventory:", err)
+    );
+
+    // Trigger emails via Resend in the background (non-blocking)
+    const customerEmail = body.customerEmail || (() => {
+      const match = body.customerNote?.match(/Email:\s*([^|]+)/i);
+      return match ? match[1].trim() : undefined;
+    })();
+
+    const emailContext = {
+      order,
+      customerEmail,
+      customerName: body.customerName,
+      customerPhone: body.customerPhone,
+    };
+
+    // Send customer order confirmation & admin new order notification
+    Promise.allSettled([
+      sendCustomerOrderConfirmation(emailContext),
+      sendStoreNewOrderAlert(emailContext),
+    ]).catch((e) => console.error("Error triggering Resend new order emails:", e));
+
     return NextResponse.json(order, { status: 201 });
   } catch (error) {
     console.error("Failed to create order:", error);
@@ -77,7 +107,7 @@ export async function POST(request: Request) {
   }
 }
 
-// PATCH /api/orders — update order status in Supabase
+// PATCH /api/orders — update order status and optional customer note in Supabase
 export async function PATCH(request: Request) {
   try {
     const body = await request.json();
@@ -88,12 +118,36 @@ export async function PATCH(request: Request) {
       );
     }
 
-    const success = await updateOrderStatusInSupabase(body.id, body.status);
+    const success = await updateOrderStatusInSupabase(
+      body.id,
+      body.status,
+      body.customerNote
+    );
     if (!success) {
       return NextResponse.json(
         { error: "Failed to update order status in database" },
         { status: 500 }
       );
+    }
+
+    // Attempt to notify the customer about the status update
+    try {
+      const allOrders = await fetchOrdersFromSupabase();
+      const updatedOrder = allOrders.find((o) => o.id === body.id);
+      if (updatedOrder) {
+        const note = body.customerNote || updatedOrder.customerNote;
+        const emailMatch = note?.match(/Email:\s*([^|]+)/i);
+        const customerEmail = emailMatch ? emailMatch[1].trim() : undefined;
+        if (customerEmail) {
+          sendCustomerStatusUpdateEmail(
+            { ...updatedOrder, customerNote: note, status: body.status },
+            customerEmail,
+            body.status
+          ).catch((e) => console.error("Resend status email error:", e));
+        }
+      }
+    } catch (notifyErr) {
+      console.warn("Could not send status update email:", notifyErr);
     }
 
     return NextResponse.json({ id: body.id, status: body.status, success: true });

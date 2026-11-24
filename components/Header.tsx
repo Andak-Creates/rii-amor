@@ -2,7 +2,8 @@
 
 import React, { useState } from "react";
 import Image from "next/image";
-import { ShoppingBag, Heart, Menu, X } from "lucide-react";
+import Link from "next/link";
+import { ShoppingBag, Heart, Menu, X, Package } from "lucide-react";
 
 interface HeaderProps {
   cartCount: number;
@@ -119,6 +120,16 @@ export default function Header({
               )}
             </button>
 
+            {/* Track Orders */}
+            <Link
+              href="/orders"
+              className="hidden sm:flex items-center gap-1 p-1.5 text-[#1E1B18] hover:text-[#8C6D46] transition-colors"
+              title="Track my orders"
+              aria-label="Track my orders"
+            >
+              <Package className="w-4 h-4 sm:w-5 sm:h-5 stroke-[1.5]" />
+            </Link>
+
             {/* Bag */}
             <button
               onClick={onOpenCart}
@@ -187,6 +198,16 @@ export default function Header({
               >
                 JUMPSUITS
               </a>
+            </li>
+            <li className="pt-1 border-t border-[#2C2621]/10">
+              <Link
+                href="/orders"
+                onClick={() => setMobileMenuOpen(false)}
+                className="flex items-center gap-2 py-1 text-[#8C6D46] font-semibold hover:text-[#1E1B18]"
+              >
+                <Package className="w-3.5 h-3.5" />
+                TRACK MY ORDER
+              </Link>
             </li>
           </ul>
         </div>

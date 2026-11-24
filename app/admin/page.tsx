@@ -19,6 +19,11 @@ import {
   Package,
   Clock,
   Palette,
+  Truck,
+  Loader2,
+  ExternalLink,
+  Phone,
+  Store,
 } from "lucide-react";
 import { Product, ColorVariant, Order } from "@/data/products";
 import { resolveColorNameToHex } from "@/lib/colors";
@@ -27,6 +32,23 @@ import {
   formatNumberWithCommas,
   parseFormattedNumber,
 } from "@/lib/currency";
+import { supabase } from "@/lib/supabaseBrowser";
+
+// Pickdropr live tracking data shape
+interface LiveTrackingData {
+  status?: string;
+  price?: number;
+  tracking_url?: string;
+  rider?: {
+    first_name?: string;
+    phone?: string;
+    vehicle_type?: string;
+    plate_number?: string;
+    rating?: number;
+  };
+  pickup?: { address?: string };
+  dropoff?: { address?: string };
+}
 
 export default function AdminPage() {
   // ── ALL HOOKS MUST BE DECLARED BEFORE ANY EARLY RETURN ──────────
@@ -70,6 +92,10 @@ export default function AdminPage() {
   const [activeTab, setActiveTab] = useState<"inventory" | "orders">("inventory");
   const [orders, setOrders] = useState<Order[]>([]);
   const [loadingOrders, setLoadingOrders] = useState(false);
+  const [, setDispatchingOrderId] = useState<string | null>(null);
+  const [trackingModalOrder, setTrackingModalOrder] = useState<Order | null>(null);
+  const [liveTrackingData, setLiveTrackingData] = useState<LiveTrackingData | null>(null);
+  const [loadingTracking, setLoadingTracking] = useState(false);
 
   // Color variant creation state & mode
   const [colorMode, setColorMode] = useState<"single" | "variants">("single");
@@ -163,6 +189,29 @@ export default function AdminPage() {
   useEffect(() => {
     fetchProducts();
     fetchOrders();
+
+    // Supabase Realtime subscription for incoming orders and product changes
+    const channel = supabase
+      .channel("admin-dashboard-realtime")
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "orders" },
+        () => {
+          fetchOrders();
+        }
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "products" },
+        () => {
+          fetchProducts();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
   }, []);
 
   // ── PASSWORD GATE EARLY RETURN (all hooks declared above) ─────────
@@ -735,22 +784,130 @@ export default function AdminPage() {
   };
 
   // Order status update
-  const handleUpdateOrderStatus = async (orderId: string, status: Order["status"]) => {
+  const handleUpdateOrderStatus = async (
+    orderId: string,
+    status: Order["status"],
+    updatedCustomerNote?: string
+  ) => {
     try {
       const res = await fetch("/api/orders", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: orderId, status }),
+        body: JSON.stringify({
+          id: orderId,
+          status,
+          ...(updatedCustomerNote !== undefined
+            ? { customerNote: updatedCustomerNote }
+            : {}),
+        }),
       });
       if (res.ok) {
         setOrders((prev) =>
-          prev.map((o) => (o.id === orderId ? { ...o, status } : o))
+          prev.map((o) =>
+            o.id === orderId
+              ? {
+                  ...o,
+                  status,
+                  ...(updatedCustomerNote !== undefined
+                    ? { customerNote: updatedCustomerNote }
+                    : {}),
+                }
+              : o
+          )
         );
         showNotification("success", `Order updated to ${status.toUpperCase()}`);
       }
     } catch (err) {
       console.error("Order status update failed:", err);
       showNotification("error", "Failed to update order status.");
+    }
+  };
+
+  // Open live Pickdropr Tracking modal for admin
+  const handleOpenTrackingModal = async (order: Order, deliveryId: string) => {
+    setTrackingModalOrder(order);
+    setLiveTrackingData(null);
+    setLoadingTracking(true);
+    try {
+      const res = await fetch(`/api/shipping/track?id=${encodeURIComponent(deliveryId)}`);
+      if (res.ok) {
+        const data = await res.json();
+        setLiveTrackingData(data);
+      } else {
+        showNotification("error", "Tracking details not yet available.");
+      }
+    } catch (err) {
+      console.error("Tracking fetch error:", err);
+      showNotification("error", "Failed to retrieve tracking info.");
+    } finally {
+      setLoadingTracking(false);
+    }
+  };
+
+  // Dispatch Pickdropr Rider on demand when order is packaged & ready
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  const handleDispatchPickdropRider = async (order: Order) => {
+    try {
+      setDispatchingOrderId(order.id);
+
+      // Extract delivery address and customer phone from customerNote
+      const note = order.customerNote || "";
+      const phoneMatch = note.match(/Phone:\s*([^|]+)/i);
+      const addressMatch = note.match(/Address:\s*([^|]+)/i);
+      const nameMatch = note.match(/Name:\s*([^|]+)/i);
+
+      const customerPhone = phoneMatch ? phoneMatch[1].trim() : "08012345678";
+      const customerAddress = addressMatch ? addressMatch[1].trim() : "Port Harcourt";
+      const customerName = nameMatch ? nameMatch[1].trim() : "Client";
+
+      const itemsSummary = order.items
+        .map((i) => `${i.quantity}× ${i.productName}`)
+        .join(", ");
+
+      const res = await fetch("/api/shipping/create", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          orderNumber: order.orderNumber,
+          pickupPhone: "08012345678",
+          pickupName: "Rii Amor Atelier",
+          dropoffPhone: customerPhone.replace(/\D/g, "").slice(-11),
+          dropoffName: customerName,
+          itemDescription: `Rii Amor package: ${itemsSummary}`,
+          city: "Port Harcourt",
+          pickup: {
+            address: "No 1 Emem Close, off Elejiji Avenue, Obio-Akpor, Port Harcourt, Rivers State",
+            lat: 4.8450,
+            lng: 7.0750,
+          },
+          dropoff: { address: customerAddress },
+        }),
+      });
+
+      const data = await res.json();
+
+      if (res.ok && data?.id) {
+        const deliveryId = data.id;
+        const updatedNote = note
+          ? `${note} | PDR:${deliveryId}`
+          : `PDR:${deliveryId}`;
+
+        await handleUpdateOrderStatus(order.id, "shipped", updatedNote);
+        showNotification(
+          "success",
+          `Pickdropr Rider requested! Delivery ID: ${deliveryId}. Order marked as Shipped.`
+        );
+      } else {
+        showNotification(
+          "error",
+          `Pickdropr Dispatch error: ${data?.error || "Could not dispatch rider. Please check address."}`
+        );
+      }
+    } catch (err) {
+      console.error("Pickdropr dispatch exception:", err);
+      showNotification("error", "Network error requesting Pickdropr rider.");
+    } finally {
+      setDispatchingOrderId(null);
     }
   };
 
@@ -1230,20 +1387,38 @@ export default function AdminPage() {
                         </span>
 
                         {order.status === "confirmed" && (
-                          <button
-                            onClick={() => handleUpdateOrderStatus(order.id, "shipped")}
-                            className="text-[9px] uppercase tracking-wider px-2.5 py-1 rounded-full bg-[#1E1B18] hover:bg-[#8C6D46] text-[#FAF7F2] font-semibold transition-all"
-                          >
-                            Mark Shipped →
-                          </button>
+                          <div className="flex items-center gap-1.5">
+                            {order.customerNote?.includes("Type: DELIVERY") ? (
+                              <button
+                                onClick={() => handleUpdateOrderStatus(order.id, "shipped")}
+                                className="text-[9px] uppercase tracking-wider px-3 py-1.5 rounded-full bg-[#1E1B18] hover:bg-[#8C6D46] text-white font-semibold transition-all flex items-center gap-1.5 shadow-xs cursor-pointer"
+                                title="Notifies the customer that their package is with your dispatch rider and on the way"
+                              >
+                                <Truck className="w-3 h-3 text-[#C9A87C]" />
+                                <span>Dispatched to Rider →</span>
+                              </button>
+                            ) : (
+                              <button
+                                onClick={() => handleUpdateOrderStatus(order.id, "shipped")}
+                                className="text-[9px] uppercase tracking-wider px-3 py-1.5 rounded-full bg-[#1E1B18] hover:bg-[#8C6D46] text-white font-semibold transition-all flex items-center gap-1.5 shadow-xs cursor-pointer"
+                                title="Notifies the customer that their order is packaged and ready for collection"
+                              >
+                                <Store className="w-3 h-3 text-[#C9A87C]" />
+                                <span>Package Ready for Pickup →</span>
+                              </button>
+                            )}
+                          </div>
                         )}
                         {order.status === "shipped" && (
-                          <button
-                            onClick={() => handleUpdateOrderStatus(order.id, "delivered")}
-                            className="text-[9px] uppercase tracking-wider px-2.5 py-1 rounded-full bg-[#2A4D33] hover:bg-[#1E1B18] text-white font-semibold transition-all"
-                          >
-                            Mark Delivered ✓
-                          </button>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              onClick={() => handleUpdateOrderStatus(order.id, "delivered")}
+                              className="text-[9px] uppercase tracking-wider px-3 py-1.5 rounded-full bg-[#2A4D33] hover:bg-[#1E1B18] text-white font-semibold transition-all flex items-center gap-1.5 shadow-xs cursor-pointer"
+                            >
+                              <Check className="w-3 h-3" />
+                              <span>{order.customerNote?.includes("Type: PICKUP") ? "Order Picked Up ✓" : "Order Delivered ✓"}</span>
+                            </button>
+                          </div>
                         )}
                       </div>
                     </div>
@@ -1302,22 +1477,45 @@ export default function AdminPage() {
                       ))}
                     </div>
 
-                    {/* Order Totals Summary */}
-                    <div className="pt-2.5 border-t border-[#2C2621]/10 flex flex-col sm:flex-row sm:items-center justify-between text-xs text-[#5C4D3C] gap-2">
-                      <div className="flex items-center gap-3 text-[11px] flex-wrap">
-                        <span>Subtotal: {formatNaira(order.subtotal)}</span>
-                        {order.discount > 0 && (
-                          <span className="text-[#2A4D33]">
-                            Discount: -{formatNaira(order.discount)}
+                    {/* Order Totals Summary & Client Shipping Note */}
+                    <div className="pt-2.5 border-t border-[#2C2621]/10 flex flex-col gap-2">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between text-xs text-[#5C4D3C] gap-2">
+                        <div className="flex items-center gap-3 text-[11px] flex-wrap">
+                          <span>Subtotal: {formatNaira(order.subtotal)}</span>
+                          {order.discount > 0 && (
+                            <span className="text-[#2A4D33]">
+                              Discount: -{formatNaira(order.discount)}
+                            </span>
+                          )}
+                          <span>
+                            Shipping: {order.shipping === 0 ? "Complimentary" : formatNaira(order.shipping)}
                           </span>
-                        )}
-                        <span>
-                          Shipping: {order.shipping === 0 ? "Complimentary" : formatNaira(order.shipping)}
-                        </span>
+                        </div>
+                        <div className="text-sm font-serif font-bold text-[#1E1B18]">
+                          Total: {formatNaira(order.total)}
+                        </div>
                       </div>
-                      <div className="text-sm font-serif font-bold text-[#1E1B18]">
-                        Total: {formatNaira(order.total)}
-                      </div>
+
+                      {order.customerNote && (
+                        <div className="bg-[#FAF7F2] p-2.5 rounded-lg border border-[#2C2621]/10 text-[10px] text-[#5C4D3C] flex items-center justify-between gap-2 flex-wrap">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <Truck className="w-3.5 h-3.5 text-[#8C6D46] shrink-0" />
+                            <span className="font-mono text-[9px] truncate">{order.customerNote}</span>
+                          </div>
+                          {order.customerNote.includes("PDR:") && (
+                            <button
+                              onClick={() => {
+                                const match = order.customerNote?.match(/PDR:([A-Za-z0-9_-]+)/);
+                                if (match) handleOpenTrackingModal(order, match[1]);
+                              }}
+                              className="text-[9px] font-bold text-[#8C6D46] hover:text-[#1E1B18] underline uppercase tracking-wider shrink-0 flex items-center gap-1"
+                            >
+                              <ExternalLink className="w-2.5 h-2.5" />
+                              <span>Live Dispatch Status</span>
+                            </button>
+                          )}
+                        </div>
+                      )}
                     </div>
                   </div>
                 ))}
@@ -2848,6 +3046,124 @@ export default function AdminPage() {
         </>
       )}
       </main>
+
+      {/* ── PICKDROP LIVE TRACKING MODAL FOR ADMIN ── */}
+      {trackingModalOrder && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
+          <div className="relative w-full max-w-md bg-[#FAF7F2] rounded-2xl border border-[#2C2621]/20 shadow-2xl overflow-hidden p-6 space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-[#2C2621]/10">
+              <div className="flex items-center gap-2">
+                <Truck className="w-5 h-5 text-[#8C6D46]" />
+                <div>
+                  <h3 className="font-serif text-base uppercase font-bold text-[#1E1B18]">
+                    Pickdropr Dispatch Tracker
+                  </h3>
+                  <p className="text-[10px] text-[#8C7A6B]">
+                    Order #{trackingModalOrder.orderNumber}
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={() => {
+                  setTrackingModalOrder(null);
+                  setLiveTrackingData(null);
+                }}
+                className="text-xs uppercase tracking-wider text-[#8C7A6B] hover:text-[#1E1B18] px-2 py-1 rounded-md"
+              >
+                ✕ Close
+              </button>
+            </div>
+
+            {loadingTracking ? (
+              <div className="py-12 text-center text-xs text-[#8C7A6B] flex items-center justify-center gap-2">
+                <Loader2 className="w-4 h-4 animate-spin text-[#8C6D46]" />
+                <span>Checking rider status with Pickdropr…</span>
+              </div>
+            ) : liveTrackingData ? (
+              <div className="space-y-3.5 text-xs">
+                {/* Status Badge & Price */}
+                <div className="flex items-center justify-between bg-white p-3 rounded-xl border border-[#2C2621]/10">
+                  <div>
+                    <span className="text-[9px] uppercase tracking-wider text-[#8C7A6B] block">
+                      Dispatch Status
+                    </span>
+                    <span className="font-bold text-[#1E1B18] uppercase tracking-wider">
+                      ● {liveTrackingData.status?.replace(/_/g, " ")}
+                    </span>
+                  </div>
+                  <div className="text-right">
+                    <span className="text-[9px] uppercase tracking-wider text-[#8C7A6B] block">
+                      Delivery Fee
+                    </span>
+                    <span className="font-serif font-bold text-[#1E1B18]">
+                      {formatNaira(trackingModalOrder?.shipping || liveTrackingData.price || 0)}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Rider Info Card */}
+                {liveTrackingData.rider ? (
+                  <div className="bg-[#EDE5DC]/60 p-3.5 rounded-xl border border-[#2C2621]/15 space-y-1.5">
+                    <span className="text-[9px] uppercase tracking-wider text-[#8C7A6B] font-bold block">
+                      Assigned Rider
+                    </span>
+                    <div className="flex items-center justify-between">
+                      <span className="font-serif text-sm font-bold text-[#1E1B18]">
+                        {liveTrackingData.rider.first_name}
+                      </span>
+                      {liveTrackingData.rider.phone && (
+                        <a
+                          href={`tel:${liveTrackingData.rider.phone}`}
+                          className="flex items-center gap-1 text-[11px] font-semibold text-[#8C6D46] hover:underline"
+                        >
+                          <Phone className="w-3 h-3" />
+                          <span>{liveTrackingData.rider.phone}</span>
+                        </a>
+                      )}
+                    </div>
+                    <p className="text-[10px] text-[#5C4D3C]">
+                      Vehicle: {liveTrackingData.rider.vehicle_type || "Motorcycle"} · Plate: {liveTrackingData.rider.plate_number || "—"} · Rating: {liveTrackingData.rider.rating || 5.0}★
+                    </p>
+                  </div>
+                ) : (
+                  <div className="bg-amber-50/80 p-3 rounded-xl border border-amber-200/60 text-[11px] text-amber-900">
+                    🔍 <strong>Searching for Rider:</strong> Pickdropr is currently matching a nearby dispatch rider in Port Harcourt.
+                  </div>
+                )}
+
+                {/* Addresses */}
+                <div className="bg-white p-3 rounded-xl border border-[#2C2621]/10 space-y-2 text-[11px]">
+                  <div>
+                    <span className="text-[9px] uppercase text-[#8C7A6B] block">Pickup:</span>
+                    <span className="text-[#1E1B18] font-medium">{liveTrackingData.pickup?.address}</span>
+                  </div>
+                  <div>
+                    <span className="text-[9px] uppercase text-[#8C7A6B] block">Drop-off:</span>
+                    <span className="text-[#1E1B18] font-medium">{liveTrackingData.dropoff?.address}</span>
+                  </div>
+                </div>
+
+                {/* Live Customer Map Link */}
+                {liveTrackingData.tracking_url && (
+                  <a
+                    href={liveTrackingData.tracking_url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="w-full py-2.5 bg-[#1E1B18] hover:bg-[#8C6D46] text-[#FAF7F2] rounded-full text-center text-xs tracking-wider uppercase font-semibold transition-all flex items-center justify-center gap-1.5 shadow-sm"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span>Open Live Map Tracking</span>
+                  </a>
+                )}
+              </div>
+            ) : (
+              <p className="text-xs text-center text-[#8C7A6B] py-6">
+                Unable to load tracking details at this time.
+              </p>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

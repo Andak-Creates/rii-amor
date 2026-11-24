@@ -11,10 +11,12 @@ import { Product } from "@/data/products";
 export async function GET() {
   try {
     const supabaseProducts = await fetchProductsFromSupabase();
-    if (supabaseProducts !== null) {
-      return NextResponse.json(supabaseProducts);
-    }
-    return NextResponse.json([]);
+    const products = supabaseProducts !== null ? supabaseProducts : [];
+    return NextResponse.json(products, {
+      headers: {
+        "Cache-Control": "no-store, max-age=0",
+      },
+    });
   } catch (err) {
     console.error("Supabase fetch error:", err);
     return NextResponse.json(

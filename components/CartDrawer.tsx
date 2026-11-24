@@ -2,9 +2,11 @@
 
 import React, { useState } from "react";
 import Image from "next/image";
-import { X, Trash2, Plus, Minus, ArrowRight, ShieldCheck, Truck, Sparkles } from "lucide-react";
+import Link from "next/link";
+import { X, Trash2, Plus, Minus, ShieldCheck, Sparkles, Package } from "lucide-react";
 import { CartItem } from "@/data/products";
 import { formatNaira } from "@/lib/currency";
+import CheckoutModal from "@/components/CheckoutModal";
 
 interface CartDrawerProps {
   isOpen: boolean;
@@ -13,10 +15,7 @@ interface CartDrawerProps {
   onUpdateQuantity: (productId: string, size: string, delta: number, color?: string) => void;
   onRemoveItem: (productId: string, size: string, color?: string) => void;
   onClearCart?: () => void;
-}
-
-function createFallbackOrderNumber(): string {
-  return `RA-${Date.now().toString().slice(-6)}`;
+  onOrderSuccess?: () => void;
 }
 
 export default function CartDrawer({
@@ -26,12 +25,20 @@ export default function CartDrawer({
   onUpdateQuantity,
   onRemoveItem,
   onClearCart,
+  onOrderSuccess,
 }: CartDrawerProps) {
   const [promoCode, setPromoCode] = useState("");
   const [discountApplied, setDiscountApplied] = useState(false);
-  const [isCheckingOut, setIsCheckingOut] = useState(false);
+  const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [orderComplete, setOrderComplete] = useState(false);
   const [confirmedOrderNumber, setConfirmedOrderNumber] = useState("");
+
+  // Automatically reset orderComplete if customer adds new items to their cart
+  React.useEffect(() => {
+    if (cart.length > 0 && orderComplete) {
+      setOrderComplete(false);
+    }
+  }, [cart.length, orderComplete]);
 
   if (!isOpen) return null;
 
@@ -65,18 +72,8 @@ export default function CartDrawer({
   );
 
   const discountAmount = discountApplied ? subtotal * 0.1 : 0;
-  const freeShippingThreshold = 250000;
-  const shipping = subtotal >= freeShippingThreshold || subtotal === 0 ? 0 : 25000;
-  const total = subtotal - discountAmount + shipping;
-
-  const amountNeededForFreeShipping = Math.max(
-    0,
-    freeShippingThreshold - subtotal
-  );
-  const shippingProgress = Math.min(
-    100,
-    (subtotal / freeShippingThreshold) * 100
-  );
+  // Shipping shown in cart is indicative only — actual fee comes from Pickdropr live quote at checkout
+  const total = subtotal - discountAmount;
 
   const handleApplyPromo = (e: React.FormEvent) => {
     e.preventDefault();
@@ -88,56 +85,16 @@ export default function CartDrawer({
     }
   };
 
-  const handleCheckout = async () => {
-    setIsCheckingOut(true);
-    try {
-      const orderPayload = {
-        items: cart.map((item) => {
-          const cv = item.selectedColor
-            ? item.product.colorVariants?.find((c) => c.name === item.selectedColor)
-            : null;
-          const displayImg =
-            cv && cv.images && cv.images.length > 0
-              ? cv.images[0]
-              : item.product.image;
+  const handleOpenCheckout = () => {
+    setCheckoutOpen(true);
+  };
 
-          return {
-            productId: item.product.id,
-            productName: item.product.name,
-            productImage: displayImg,
-            selectedSize: item.selectedSize,
-            selectedColor: item.selectedColor,
-            price: getItemPrice(item),
-            quantity: item.quantity,
-          };
-        }),
-        subtotal,
-        discount: discountAmount,
-        shipping,
-        total,
-        promoCode: discountApplied ? promoCode : undefined,
-      };
-
-      const res = await fetch("/api/orders", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(orderPayload),
-      });
-
-      if (res.ok) {
-        const order = await res.json();
-        setConfirmedOrderNumber(order.orderNumber);
-      } else {
-        setConfirmedOrderNumber(createFallbackOrderNumber());
-      }
-    } catch (err) {
-      console.error("Order error:", err);
-      setConfirmedOrderNumber(createFallbackOrderNumber());
-    } finally {
-      setIsCheckingOut(false);
-      setOrderComplete(true);
-      onClearCart?.();
-    }
+  const handleOrderComplete = (orderNum: string) => {
+    setConfirmedOrderNumber(orderNum);
+    setOrderComplete(true);
+    setCheckoutOpen(false);
+    onClearCart?.();
+    onOrderSuccess?.();
   };
 
   return (
@@ -160,40 +117,24 @@ export default function CartDrawer({
                 SHOPPING BAG ({cart.reduce((n, i) => n + i.quantity, 0)})
               </h2>
             </div>
-            <button
-              onClick={onClose}
-              className="p-1.5 rounded-full hover:bg-[#EDE5DC] text-[#1E1B18] transition-colors"
-              aria-label="Close cart"
-            >
-              <X className="w-5 h-5 stroke-[1.5]" />
-            </button>
-          </div>
-
-          {/* Free Shipping Progress Indicator */}
-          <div className="bg-[#EAE2D7] px-6 py-3 border-b border-[#2C2621]/10 text-xs text-[#1E1B18]">
-            <div className="flex items-center justify-between mb-1 text-[11px] font-medium">
-              <span className="flex items-center gap-1.5">
-                <Truck className="w-3.5 h-3.5 text-[#8C6D46]" />
-                {amountNeededForFreeShipping === 0 ? (
-                  <span className="text-[#2A4D33] font-semibold">
-                    YOU QUALIFY FOR COMPLIMENTARY EXPRESS SHIPPING
-                  </span>
-                ) : (
-                  <span>
-                    ADD{" "}
-                    <strong className="font-semibold text-[#1E1B18]">
-                      {formatNaira(amountNeededForFreeShipping)}
-                    </strong>{" "}
-                    FOR FREE WORLDWIDE SHIPPING
-                  </span>
-                )}
-              </span>
-            </div>
-            <div className="w-full bg-[#DDD2C4] h-1.5 rounded-full overflow-hidden">
-              <div
-                className="bg-[#1E1B18] h-full rounded-full transition-all duration-500"
-                style={{ width: `${shippingProgress}%` }}
-              ></div>
+            <div className="flex items-center gap-2">
+              {/* Track Previous Orders */}
+              <Link
+                href="/orders"
+                onClick={onClose}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-[#2C2621]/20 bg-white hover:bg-[#1E1B18] hover:text-[#FAF7F2] text-[#1E1B18] text-[10px] tracking-[0.18em] uppercase font-semibold transition-all group"
+                title="View & track your previous orders"
+              >
+                <Package className="w-3.5 h-3.5 group-hover:text-[#C9A87C] transition-colors" />
+                <span>Track Orders</span>
+              </Link>
+              <button
+                onClick={onClose}
+                className="p-1.5 rounded-full hover:bg-[#EDE5DC] text-[#1E1B18] transition-colors"
+                aria-label="Close cart"
+              >
+                <X className="w-5 h-5 stroke-[1.5]" />
+              </button>
             </div>
           </div>
 
@@ -239,6 +180,18 @@ export default function CartDrawer({
                 >
                   DISCOVER COLLECTION
                 </button>
+                {/* Returning customer shortcut */}
+                <div className="mt-6 pt-6 border-t border-[#2C2621]/10 w-full">
+                  <p className="text-[10px] tracking-widest uppercase text-[#8C7A6B] mb-3">Already ordered with us?</p>
+                  <Link
+                    href="/orders"
+                    onClick={onClose}
+                    className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#EDE5DC] hover:bg-[#1E1B18] hover:text-[#FAF7F2] text-[#1E1B18] rounded-full text-xs tracking-[0.2em] uppercase font-semibold transition-all group border border-[#2C2621]/15"
+                  >
+                    <Package className="w-3.5 h-3.5 group-hover:text-[#C9A87C] transition-colors" />
+                    TRACK MY PREVIOUS ORDERS
+                  </Link>
+                </div>
               </div>
             ) : (
               cart.map((item) => {
@@ -395,41 +348,45 @@ export default function CartDrawer({
                   </span>
                 </div>
                 <div className="flex justify-between">
-                  <span>Express Worldwide Shipping</span>
-                  <span className="font-serif text-sm font-medium text-[#1E1B18]">
-                    {shipping === 0 ? "FREE" : formatNaira(shipping)}
+                  <span>Fulfillment</span>
+                  <span className="font-serif text-xs font-medium text-[#8C7A6B] italic">
+                    Pickup or Delivery chosen at checkout
                   </span>
                 </div>
                 <div className="flex justify-between text-sm font-semibold text-[#1E1B18] pt-2 border-t border-[#2C2621]/15">
-                  <span className="font-serif tracking-wider uppercase">Estimated Total</span>
+                  <span className="font-serif tracking-wider uppercase">Subtotal</span>
                   <span className="font-serif text-lg">{formatNaira(total)}</span>
                 </div>
               </div>
 
               {/* Checkout Button */}
               <button
-                onClick={handleCheckout}
-                disabled={isCheckingOut}
+                onClick={handleOpenCheckout}
                 className="w-full py-3 bg-[#1E1B18] hover:bg-[#2C2621] text-[#FAF7F2] rounded-full text-xs tracking-[0.25em] uppercase font-medium transition-all shadow-md flex items-center justify-center gap-2 mt-2"
               >
-                {isCheckingOut ? (
-                  <span className="animate-pulse">CONFIRMING ATELIER ACQUISITION...</span>
-                ) : (
-                  <>
-                    <span>PROCEED TO SECURE CHECKOUT</span>
-                    <ArrowRight className="w-3.5 h-3.5" />
-                  </>
-                )}
+                PROCEED TO SECURE CHECKOUT
               </button>
 
               <div className="flex items-center justify-center gap-2 text-[10px] text-[#8C7A6B] tracking-wider uppercase pt-1">
                 <ShieldCheck className="w-3.5 h-3.5 text-[#2A4D33]" />
-                <span>Encrypted 256-Bit Italian Atelier Checkout</span>
+                <span>Powered by Paystack · 256-bit encrypted</span>
               </div>
             </div>
           )}
         </div>
       </div>
+
+      {/* Checkout Modal — Paystack + Pickdropr */}
+      <CheckoutModal
+        isOpen={checkoutOpen}
+        onClose={() => setCheckoutOpen(false)}
+        cart={cart}
+        subtotal={subtotal}
+        discount={discountAmount}
+        discountApplied={discountApplied}
+        promoCode={promoCode}
+        onOrderComplete={handleOrderComplete}
+      />
     </div>
   );
 }

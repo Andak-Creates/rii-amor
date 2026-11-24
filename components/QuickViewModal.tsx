@@ -13,6 +13,7 @@ interface QuickViewModalProps {
   onAddToCart: (product: Product, size: string, color?: string) => void;
   onToggleWishlist: (product: Product) => void;
   isWishlisted: boolean;
+  onOpenCart?: () => void;
 }
 
 export default function QuickViewModal({
@@ -21,6 +22,7 @@ export default function QuickViewModal({
   onAddToCart,
   onToggleWishlist,
   isWishlisted,
+  onOpenCart,
 }: QuickViewModalProps) {
   const [selectedSize, setSelectedSize] = useState<string>("");
   const [selectedColor, setSelectedColor] = useState<string>("");
@@ -62,7 +64,9 @@ export default function QuickViewModal({
   // Effective stock & quantity (variant override or base product stock)
   const isColorOutOfStock =
     activeColorVariant?.quantity !== undefined && activeColorVariant.quantity <= 0;
-  const isEffectiveInStock = product.inStock && !isColorOutOfStock;
+  const isBaseOutOfStock =
+    !product.inStock || (product.quantity !== undefined && product.quantity <= 0);
+  const isEffectiveInStock = !isBaseOutOfStock && !isColorOutOfStock;
   const effectiveQuantity =
     activeColorVariant?.quantity !== undefined
       ? activeColorVariant.quantity
@@ -108,7 +112,7 @@ export default function QuickViewModal({
     setAdded(true);
     setTimeout(() => {
       setAdded(false);
-    }, 1500);
+    }, 6000);
   };
 
   return (
@@ -364,30 +368,37 @@ export default function QuickViewModal({
               <div className="flex-1 py-2.5 sm:py-3 rounded-full text-[10px] sm:text-xs tracking-[0.22em] uppercase font-semibold text-center bg-[#EDE5DC] text-[#736555] border border-[#2C2621]/15">
                 OUT OF STOCK {selectedColor ? `IN ${selectedColor.toUpperCase()}` : ""}
               </div>
+            ) : added ? (
+              <div className="flex-1 flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenCart?.();
+                  }}
+                  className="flex-1 py-2.5 sm:py-3 rounded-full text-[10px] sm:text-xs tracking-[0.2em] uppercase font-bold bg-[#FAF7F2] hover:bg-white text-[#1E1B18] transition-all flex items-center justify-center gap-2 border border-white shadow-md cursor-pointer"
+                >
+                  <ShoppingBag className="w-3.5 h-3.5 text-[#8C6D46]" />
+                  <span>VIEW BAG</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAdded(false)}
+                  className="py-2.5 sm:py-3 px-3.5 sm:px-4 rounded-full text-[9px] sm:text-[10px] tracking-[0.14em] uppercase font-semibold bg-[#1E1B18] text-[#FAF7F2] hover:bg-[#2C2621] border border-[#FAF7F2]/20 cursor-pointer"
+                >
+                  CONTINUE
+                </button>
+              </div>
             ) : (
               <button
                 type="button"
                 onClick={handleAdd}
-                disabled={added}
-                className={`flex-1 py-2.5 sm:py-3 rounded-full text-[10px] sm:text-xs tracking-[0.22em] uppercase font-medium transition-all duration-300 flex items-center justify-center gap-2 border ${
-                  added
-                    ? "bg-[#2A4D33] text-white border-[#2A4D33]"
-                    : "bg-[#1E1B18] hover:bg-[#2C2621] text-[#FAF7F2] border-[#1E1B18] shadow-sm"
-                }`}
+                className="flex-1 py-2.5 sm:py-3 rounded-full text-[10px] sm:text-xs tracking-[0.22em] uppercase font-medium transition-all duration-300 flex items-center justify-center gap-2 border bg-[#1E1B18] hover:bg-[#2C2621] text-[#FAF7F2] border-[#1E1B18] shadow-sm cursor-pointer"
               >
-                {added ? (
-                  <>
-                    <Check className="w-4 h-4" />
-                    <span>ADDED TO BAG</span>
-                  </>
-                ) : (
-                  <>
-                    <ShoppingBag className="w-4 h-4" />
-                    <span>
-                      ADD TO CART • {formatNaira(effectivePrice)}
-                    </span>
-                  </>
-                )}
+                <ShoppingBag className="w-4 h-4" />
+                <span>
+                  ADD TO CART • {formatNaira(effectivePrice)}
+                </span>
               </button>
             )}
 
