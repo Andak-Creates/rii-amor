@@ -53,31 +53,41 @@ interface LiveTrackingData {
 export default function AdminPage() {
   // ── ALL HOOKS MUST BE DECLARED BEFORE ANY EARLY RETURN ──────────
 
-  // Password gate state
-  const ADMIN_PASSWORD = "riiamore2026admin";
+  // Supabase auth state
+  const [authLoading, setAuthLoading] = useState(true);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
-  const [passwordInput, setPasswordInput] = useState("");
-  const [passwordError, setPasswordError] = useState(false);
+  const [loginEmail, setLoginEmail] = useState("");
+  const [loginPassword, setLoginPassword] = useState("");
+  const [loginError, setLoginError] = useState("");
+  const [loginLoading, setLoginLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
 
-  // Persist auth in sessionStorage so page refresh doesn't log out mid-session
+  // Check Supabase session on mount & listen for auth changes
   useEffect(() => {
-    if (typeof window !== "undefined") {
-      const stored = sessionStorage.getItem("rii_admin_auth");
-      if (stored === "true") setIsAuthenticated(true);
-    }
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      setIsAuthenticated(!!session);
+      setAuthLoading(false);
+    });
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      setIsAuthenticated(!!session);
+    });
+    return () => subscription.unsubscribe();
   }, []);
 
-  const handleLogin = (e: React.FormEvent) => {
+  const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (passwordInput.trim() === ADMIN_PASSWORD) {
-      setIsAuthenticated(true);
-      sessionStorage.setItem("rii_admin_auth", "true");
-      setPasswordError(false);
-    } else {
-      setPasswordError(true);
-      setPasswordInput("");
+    setLoginLoading(true);
+    setLoginError("");
+    const { error } = await supabase.auth.signInWithPassword({
+      email: loginEmail,
+      password: loginPassword,
+    });
+    if (error) {
+      setLoginError("Invalid email or password. Please try again.");
     }
+    setLoginLoading(false);
   };
 
   const [products, setProducts] = useState<Product[]>([]);
@@ -214,7 +224,15 @@ export default function AdminPage() {
     };
   }, []);
 
-  // ── PASSWORD GATE EARLY RETURN (all hooks declared above) ─────────
+  // ── AUTH GATE EARLY RETURN (all hooks declared above) ─────────────
+  if (authLoading) {
+    return (
+      <div className="min-h-screen bg-[#F4EFEA] flex items-center justify-center">
+        <Loader2 className="w-6 h-6 animate-spin text-[#8C7A6B]" />
+      </div>
+    );
+  }
+
   if (!isAuthenticated) {
     return (
       <div className="min-h-screen bg-[#F4EFEA] flex items-center justify-center p-4">
@@ -242,20 +260,37 @@ export default function AdminPage() {
             <form onSubmit={handleLogin} className="space-y-4">
               <div>
                 <label className="text-[10px] tracking-[0.2em] uppercase text-[#8C7A6B] font-semibold block mb-1.5">
-                  Studio Access Code
+                  Email Address
+                </label>
+                <input
+                  type="email"
+                  autoFocus
+                  autoComplete="email"
+                  placeholder="you@example.com"
+                  value={loginEmail}
+                  onChange={(e) => {
+                    setLoginEmail(e.target.value);
+                    setLoginError("");
+                  }}
+                  className="w-full bg-[#EDE5DC]/60 border border-[#2C2621]/20 focus:border-[#1E1B18] rounded-xl px-4 py-3 text-sm text-[#1E1B18] placeholder:text-[#C5B5A1] focus:outline-none transition-colors"
+                />
+              </div>
+              <div>
+                <label className="text-[10px] tracking-[0.2em] uppercase text-[#8C7A6B] font-semibold block mb-1.5">
+                  Password
                 </label>
                 <div className="relative">
                   <input
                     type={showPassword ? "text" : "password"}
-                    autoFocus
-                    placeholder="Enter your code"
-                    value={passwordInput}
+                    autoComplete="current-password"
+                    placeholder="••••••••"
+                    value={loginPassword}
                     onChange={(e) => {
-                      setPasswordInput(e.target.value);
-                      setPasswordError(false);
+                      setLoginPassword(e.target.value);
+                      setLoginError("");
                     }}
-                    className={`w-full bg-[#EDE5DC]/60 border rounded-xl px-4 py-3 text-sm text-[#1E1B18] placeholder:text-[#C5B5A1] focus:outline-none tracking-widest transition-colors pr-10 ${
-                      passwordError
+                    className={`w-full bg-[#EDE5DC]/60 border rounded-xl px-4 py-3 text-sm text-[#1E1B18] placeholder:text-[#C5B5A1] focus:outline-none transition-colors pr-14 ${
+                      loginError
                         ? "border-[#992222] bg-red-50"
                         : "border-[#2C2621]/20 focus:border-[#1E1B18]"
                     }`}
@@ -268,17 +303,19 @@ export default function AdminPage() {
                     {showPassword ? "Hide" : "Show"}
                   </button>
                 </div>
-                {passwordError && (
+                {loginError && (
                   <p className="text-[10px] text-[#992222] mt-1.5 tracking-wider uppercase flex items-center gap-1">
                     <AlertCircle className="w-3 h-3" />
-                    Incorrect code. Please try again.
+                    {loginError}
                   </p>
                 )}
               </div>
               <button
                 type="submit"
-                className="w-full py-3 bg-[#1E1B18] hover:bg-[#8C6D46] text-[#FAF7F2] rounded-full text-[10px] tracking-[0.25em] uppercase font-semibold transition-all shadow-sm"
+                disabled={loginLoading}
+                className="w-full py-3 bg-[#1E1B18] hover:bg-[#8C6D46] disabled:opacity-60 text-[#FAF7F2] rounded-full text-[10px] tracking-[0.25em] uppercase font-semibold transition-all shadow-sm flex items-center justify-center gap-2"
               >
+                {loginLoading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                 ENTER ATELIER STUDIO
               </button>
             </form>
@@ -1203,8 +1240,7 @@ export default function AdminPage() {
 
             <button
               onClick={() => {
-                sessionStorage.removeItem("rii_admin_auth");
-                setIsAuthenticated(false);
+                supabase.auth.signOut();
               }}
               className="text-[9px] sm:text-[10px] tracking-wider uppercase font-semibold text-[#8C7A6B] hover:text-[#992222] transition-colors px-2 py-1.5 shrink-0"
               title="Lock studio"
@@ -1490,6 +1526,11 @@ export default function AdminPage() {
                           <span>
                             Shipping: {order.shipping === 0 ? "Complimentary" : formatNaira(order.shipping)}
                           </span>
+                          {order.total > (order.subtotal - order.discount + order.shipping) && (
+                            <span className="text-[#8C6D46]">
+                              Taxes &amp; Fees: {formatNaira(order.total - (order.subtotal - order.discount + order.shipping))}
+                            </span>
+                          )}
                         </div>
                         <div className="text-sm font-serif font-bold text-[#1E1B18]">
                           Total: {formatNaira(order.total)}

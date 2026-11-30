@@ -196,6 +196,26 @@ export async function sendCustomerOrderConfirmation(
                     ${order.shipping === 0 ? "FREE" : formatNaira(order.shipping)}
                   </td>
                 </tr>
+                ${
+                  order.total > (order.subtotal - order.discount + order.shipping)
+                    ? `<tr>
+                        <td style="padding: 6px 0;">Taxes &amp; Processing Fee</td>
+                        <td style="padding: 6px 0; text-align: right; color: #1E1B18; font-weight: 500;">
+                          ${formatNaira(order.total - (order.subtotal - order.discount + order.shipping))}
+                        </td>
+                      </tr>`
+                    : ""
+                }
+                ${
+                  order.total > (order.subtotal - order.discount + order.shipping)
+                    ? `<tr>
+                        <td style="padding: 6px 0;">Taxes &amp; Processing Fee</td>
+                        <td style="padding: 6px 0; text-align: right; color: #1E1B18; font-weight: 500;">
+                          ${formatNaira(order.total - (order.subtotal - order.discount + order.shipping))}
+                        </td>
+                      </tr>`
+                    : ""
+                }
                 <tr style="border-top: 2px solid #1E1B18; font-size: 16px;">
                   <td style="padding: 14px 0; font-weight: bold; color: #1E1B18;">Total Paid</td>
                   <td style="padding: 14px 0; text-align: right; font-weight: bold; color: #1E1B18;">

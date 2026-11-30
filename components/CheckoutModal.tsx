@@ -16,7 +16,7 @@ import {
   Loader2,
 } from "lucide-react";
 import { CartItem } from "@/data/products";
-import { formatNaira } from "@/lib/currency";
+import { formatNaira, calculateProcessingFee } from "@/lib/currency";
 
 // Paystack types for both V1 and V2
 declare global {
@@ -120,7 +120,8 @@ export default function CheckoutModal({
         ? 0
         : (shippingQuote?.price ?? null);
 
-  const total = subtotal - discount + (shippingCost ?? 0);
+  const baseAmount = Math.max(0, subtotal - discount + (shippingCost ?? 0));
+  const { fee: processingFee, total } = calculateProcessingFee(baseAmount);
 
   // Load Paystack script
   useEffect(() => {
@@ -373,7 +374,7 @@ export default function CheckoutModal({
         total,
         promoCode: discountApplied ? promoCode : undefined,
         status: "confirmed",
-        customerNote: `Type: ${deliveryMethod === "pickup" ? "PICKUP" : "DELIVERY"} | Name: ${name} | Phone: ${phone} | Email: ${email} | Address: ${customerDeliverySummary} | Payment Ref: ${reference}`,
+        customerNote: `Type: ${deliveryMethod === "pickup" ? "PICKUP" : "DELIVERY"} | Name: ${name} | Phone: ${phone} | Email: ${email} | Address: ${customerDeliverySummary} | Taxes & Processing: ${formatNaira(processingFee)} | Payment Ref: ${reference}`,
         customerEmail: email,
         customerName: name,
         customerPhone: phone,
@@ -869,6 +870,14 @@ export default function CheckoutModal({
                         : formatNaira(shippingCost)}
                 </span>
               </div>
+              {processingFee > 0 && (
+                <div className="flex justify-between text-xs text-[#5C4D3C]">
+                  <span>Taxes &amp; Processing Fee</span>
+                  <span className="font-serif text-[#1E1B18]">
+                    {formatNaira(processingFee)}
+                  </span>
+                </div>
+              )}
               <div className="flex justify-between font-semibold text-sm text-[#1E1B18] pt-2 border-t border-[#2C2621]/10">
                 <span className="font-serif uppercase tracking-wider">
                   Total

@@ -201,6 +201,14 @@ function OrderCard({ order }: { order: CustomerOrder }) {
               <span>{order.deliveryType === "PICKUP" ? "Pickup" : "Delivery"}</span>
               <span className="italic text-[#8C7A6B]">{order.shipping === 0 ? "Complimentary" : formatNaira(order.shipping)}</span>
             </div>
+            {order.total > (order.subtotal - order.discount + order.shipping) && (
+              <div className="flex justify-between">
+                <span>Taxes &amp; Processing Fee</span>
+                <span className="font-serif font-medium text-[#1E1B18]">
+                  {formatNaira(order.total - (order.subtotal - order.discount + order.shipping))}
+                </span>
+              </div>
+            )}
             <div className="flex justify-between font-semibold text-[#1E1B18] pt-1.5 border-t border-[#2C2621]/10">
               <span className="font-serif uppercase tracking-wider text-sm">Total Paid</span>
               <span className="font-serif text-base">{formatNaira(order.total)}</span>
