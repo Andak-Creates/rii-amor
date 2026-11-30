@@ -64,10 +64,15 @@ export default function AdminPage() {
 
   // Check Supabase session on mount & listen for auth changes
   useEffect(() => {
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      setIsAuthenticated(!!session);
-      setAuthLoading(false);
-    });
+    supabase.auth
+      .getSession()
+      .then(({ data: { session } }) => {
+        setIsAuthenticated(!!session);
+        setAuthLoading(false);
+      })
+      .catch(() => {
+        setAuthLoading(false);
+      });
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((_event, session) => {
@@ -80,14 +85,21 @@ export default function AdminPage() {
     e.preventDefault();
     setLoginLoading(true);
     setLoginError("");
-    const { error } = await supabase.auth.signInWithPassword({
-      email: loginEmail,
-      password: loginPassword,
-    });
-    if (error) {
-      setLoginError("Invalid email or password. Please try again.");
+    try {
+      const { error } = await supabase.auth.signInWithPassword({
+        email: loginEmail.trim(),
+        password: loginPassword,
+      });
+      if (error) {
+        setLoginError(
+          error.message || "Invalid email or password. Please try again."
+        );
+      }
+    } catch {
+      setLoginError("Unable to reach authentication service. Please try again.");
+    } finally {
+      setLoginLoading(false);
     }
-    setLoginLoading(false);
   };
 
   const [products, setProducts] = useState<Product[]>([]);

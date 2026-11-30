@@ -7,25 +7,41 @@ const supabaseAnonKey =
   process.env.SUPABASE_ANON_KEY ||
   "";
 
-// Crash-proof client for browser: only instantiates if a valid URL is present
-export const supabase =
-  supabaseUrl && supabaseUrl.startsWith("http")
-    ? createClient(supabaseUrl, supabaseAnonKey, {
-        realtime: {
-          params: {
-            eventsPerSecond: 10,
-          },
+export const isSupabaseBrowserConfigured = Boolean(
+  supabaseUrl && supabaseUrl.startsWith("http") && supabaseAnonKey
+);
+
+// Crash-proof client for browser: only instantiates if a valid URL & anon key are present
+export const supabase = isSupabaseBrowserConfigured
+  ? createClient(supabaseUrl, supabaseAnonKey, {
+      realtime: {
+        params: {
+          eventsPerSecond: 10,
         },
-      })
-    : ({
-        channel: () => ({
+      },
+    })
+  : ({
+      auth: {
+        getSession: async () => ({ data: { session: null }, error: null }),
+        onAuthStateChange: () => ({
+          data: { subscription: { unsubscribe: () => {} } },
+        }),
+        signInWithPassword: async () => ({
+          data: { user: null, session: null },
+          error: new Error(
+            "Missing NEXT_PUBLIC_SUPABASE_URL or NEXT_PUBLIC_SUPABASE_ANON_KEY in environment variables."
+          ),
+        }),
+        signOut: async () => ({ error: null }),
+      },
+      channel: () => ({
+        on: () => ({
           on: () => ({
-            on: () => ({
-              subscribe: () => ({}),
-            }),
             subscribe: () => ({}),
           }),
           subscribe: () => ({}),
         }),
-        removeChannel: () => {},
-      } as unknown as ReturnType<typeof createClient>);
+        subscribe: () => ({}),
+      }),
+      removeChannel: () => {},
+    } as unknown as ReturnType<typeof createClient>);
