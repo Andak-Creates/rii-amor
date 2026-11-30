@@ -25,7 +25,7 @@ import {
   Phone,
   Store,
 } from "lucide-react";
-import { Product, ColorVariant, Order } from "@/data/products";
+import { Product, ColorVariant, Order, PromoCode } from "@/data/products";
 import { resolveColorNameToHex } from "@/lib/colors";
 import {
   formatNaira,
@@ -99,7 +99,7 @@ export default function AdminPage() {
   } | null>(null);
 
   // Tab switcher & Orders state
-  const [activeTab, setActiveTab] = useState<"inventory" | "orders">("inventory");
+  const [activeTab, setActiveTab] = useState<"inventory" | "orders" | "promotions">("inventory");
   const [orders, setOrders] = useState<Order[]>([]);
   const [loadingOrders, setLoadingOrders] = useState(false);
   const [, setDispatchingOrderId] = useState<string | null>(null);
@@ -127,6 +127,7 @@ export default function AdminPage() {
   const [formData, setFormData] = useState<{
     name: string;
     price: number | string;
+    originalPrice: number | string;
     category:
       | "sets"
       | "swimwear"
@@ -147,6 +148,7 @@ export default function AdminPage() {
   }>({
     name: "",
     price: "",
+    originalPrice: "",
     category: "sets",
     theme: "Atelier Co-Ords",
     image: "",
@@ -163,6 +165,23 @@ export default function AdminPage() {
   const [previewMode, setPreviewMode] = useState<"card" | "dossier">("card");
   const [draggedIndex, setDraggedIndex] = useState<number | null>(null);
   const [isFormOpen, setIsFormOpen] = useState(false);
+  const [isOnSale, setIsOnSale] = useState(false);
+
+  // Promo codes state
+  const [promoCodes, setPromoCodes] = useState<PromoCode[]>([]);
+  const [loadingPromos, setLoadingPromos] = useState(false);
+  const [promoForm, setPromoForm] = useState({
+    code: "",
+    discount_type: "percentage" as "percentage" | "flat",
+    discount_value: "",
+    min_order_amount: "",
+    expires_at: "",
+  });
+  const [promoSaving, setPromoSaving] = useState(false);
+  const [promoError, setPromoError] = useState("");
+  const [quickSaleProductId, setQuickSaleProductId] = useState("");
+  const [quickSalePrice, setQuickSalePrice] = useState("");
+  const [quickSaleSaving, setQuickSaleSaving] = useState(false);
 
   // Fetch live products
   const fetchProducts = async () => {
@@ -196,9 +215,154 @@ export default function AdminPage() {
     }
   };
 
+  // Fetch promo codes
+  const fetchPromoCodes = async () => {
+    try {
+      setLoadingPromos(true);
+      const res = await fetch("/api/promo-codes");
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data)) setPromoCodes(data);
+      }
+    } catch (err) {
+      console.error("Failed to load promo codes:", err);
+    } finally {
+      setLoadingPromos(false);
+    }
+  };
+
+  const handleCreatePromo = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPromoError("");
+    const code = promoForm.code.trim().toUpperCase();
+    const val = parseFormattedNumber(promoForm.discount_value);
+    if (!code) {
+      setPromoError("Please enter a promo code (e.g. BLACKFRIDAY25).");
+      return;
+    }
+    if (!val || val <= 0) {
+      setPromoError("Please enter a valid discount value.");
+      return;
+    }
+    setPromoSaving(true);
+    try {
+      const res = await fetch("/api/promo-codes", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          code,
+          discount_type: promoForm.discount_type,
+          discount_value: val,
+          min_order_amount: promoForm.min_order_amount
+            ? parseFormattedNumber(promoForm.min_order_amount)
+            : null,
+          expires_at: promoForm.expires_at || null,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setPromoError(data.error || "Could not create promo code.");
+      } else {
+        setPromoForm({
+          code: "",
+          discount_type: "percentage",
+          discount_value: "",
+          min_order_amount: "",
+          expires_at: "",
+        });
+        fetchPromoCodes();
+      }
+    } catch {
+      setPromoError("Network error creating promo code.");
+    } finally {
+      setPromoSaving(false);
+    }
+  };
+
+  const handleTogglePromo = async (promo: PromoCode) => {
+    try {
+      const res = await fetch("/api/promo-codes", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: promo.id, active: !promo.active }),
+      });
+      if (res.ok) fetchPromoCodes();
+    } catch (err) {
+      console.error("Failed to toggle promo:", err);
+    }
+  };
+
+  const handleDeletePromo = async (id: string, code: string) => {
+    if (!confirm(`Delete promo code "${code}"?`)) return;
+    try {
+      const res = await fetch(`/api/promo-codes?id=${encodeURIComponent(id)}`, {
+        method: "DELETE",
+      });
+      if (res.ok) fetchPromoCodes();
+    } catch (err) {
+      console.error("Failed to delete promo:", err);
+    }
+  };
+
+  const handleApplyQuickSale = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const target = products.find((p) => p.id === quickSaleProductId);
+    const salePrice = parseFormattedNumber(quickSalePrice);
+    if (!target || !salePrice || salePrice <= 0) return;
+
+    const original =
+      target.originalPrice && target.originalPrice > target.price
+        ? target.originalPrice
+        : target.price;
+
+    if (salePrice >= original) {
+      alert("Sale price must be lower than the original price.");
+      return;
+    }
+
+    setQuickSaleSaving(true);
+    try {
+      const res = await fetch("/api/products", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: target.id,
+          price: salePrice,
+          originalPrice: original,
+        }),
+      });
+      if (res.ok) {
+        setQuickSaleProductId("");
+        setQuickSalePrice("");
+        fetchProducts();
+      }
+    } finally {
+      setQuickSaleSaving(false);
+    }
+  };
+
+  const handleEndSale = async (product: Product) => {
+    if (!product.originalPrice) return;
+    try {
+      const res = await fetch("/api/products", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: product.id,
+          price: product.originalPrice,
+          originalPrice: null,
+        }),
+      });
+      if (res.ok) fetchProducts();
+    } catch (err) {
+      console.error("Failed to end sale:", err);
+    }
+  };
+
   useEffect(() => {
     fetchProducts();
     fetchOrders();
+    fetchPromoCodes();
 
     // Supabase Realtime subscription for incoming orders and product changes
     const channel = supabase
@@ -1065,6 +1229,10 @@ export default function AdminPage() {
       image: primaryImage,
       secondaryImage: secondaryImage,
       price: enteredPrice,
+      originalPrice:
+        isOnSale && formData.originalPrice
+          ? parseFormattedNumber(String(formData.originalPrice)) || null
+          : null,
       sizes: resolvedSizes,
       quantity: resolvedQuantity,
       inStock:
@@ -1112,9 +1280,11 @@ export default function AdminPage() {
       product.colorVariants && product.colorVariants.length > 0
     );
     setColorMode(hasVariants ? "variants" : "single");
+    setIsOnSale(Boolean(product.originalPrice && product.originalPrice > 0));
     setFormData({
       name: product.name,
       price: formatNumberWithCommas(product.price),
+      originalPrice: product.originalPrice ? formatNumberWithCommas(product.originalPrice) : "",
       category: product.category,
       theme: product.theme,
       image: product.image,
@@ -1134,6 +1304,7 @@ export default function AdminPage() {
 
   const resetForm = () => {
     setEditingId(null);
+    setIsOnSale(false);
     setColorMode("single");
     setNewColorName("");
     setNewColorHex("#1E1B18");
@@ -1144,6 +1315,7 @@ export default function AdminPage() {
     setFormData({
       name: "",
       price: "",
+      originalPrice: "",
       category: "sets",
       theme: "Atelier Co-Ords",
       image: "",
@@ -1304,8 +1476,8 @@ export default function AdminPage() {
           </div>
         </div>
 
-        {/* TAB SWITCHER: INVENTORY vs RECENT ORDERS */}
-        <div className="flex items-center gap-2 mb-6 border-b border-[#2C2621]/15 pb-3">
+        {/* TAB SWITCHER: INVENTORY vs SALES & PROMO vs RECENT ORDERS */}
+        <div className="flex flex-wrap items-center gap-2 mb-6 border-b border-[#2C2621]/15 pb-3">
           <button
             onClick={() => setActiveTab("inventory")}
             className={`px-4 py-2 rounded-full text-xs uppercase tracking-wider font-semibold transition-all flex items-center gap-2 ${
@@ -1316,6 +1488,26 @@ export default function AdminPage() {
           >
             <ShoppingBag className="w-3.5 h-3.5" />
             <span>Pieces &amp; Inventory ({products.length})</span>
+          </button>
+
+          <button
+            onClick={() => {
+              setActiveTab("promotions");
+              fetchPromoCodes();
+            }}
+            className={`px-4 py-2 rounded-full text-xs uppercase tracking-wider font-semibold transition-all flex items-center gap-2 ${
+              activeTab === "promotions"
+                ? "bg-[#8C6D46] text-[#FAF7F2] shadow-xs"
+                : "bg-white/80 hover:bg-white text-[#8C6D46] border border-[#8C6D46]/30"
+            }`}
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>
+              Sales &amp; Promo Codes (
+              {products.filter((p) => p.originalPrice && p.originalPrice > p.price).length +
+                promoCodes.filter((c) => c.active).length}
+              )
+            </span>
           </button>
 
           <button
@@ -1337,7 +1529,349 @@ export default function AdminPage() {
           </button>
         </div>
 
-        {activeTab === "orders" ? (
+        {activeTab === "promotions" ? (
+          /* PROMOTIONS & SALES STUDIO VIEW */
+          <div className="space-y-6">
+            {/* 1. QUICK ITEM SALE MANAGER */}
+            <div className="bg-[#FAF7F2] rounded-2xl p-5 sm:p-7 border border-[#2C2621]/15 shadow-sm">
+              <div className="pb-4 mb-6 border-b border-[#2C2621]/10 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <span className="text-[9px] tracking-[0.25em] uppercase text-[#8C6D46] font-semibold block">
+                    MARKDOWNS &amp; SEASONAL EDITS
+                  </span>
+                  <h3 className="font-serif text-lg sm:text-2xl uppercase font-semibold text-[#1E1B18]">
+                    Products On Sale ({products.filter((p) => p.originalPrice && p.originalPrice > p.price).length})
+                  </h3>
+                  <p className="text-xs text-[#5C4D3C] mt-0.5">
+                    Discounted items automatically appear with a SALE badge, strikethrough pricing, and on{" "}
+                    <Link href="/sale" target="_blank" className="underline text-[#8C6D46] font-semibold">
+                      riiamor.com/sale
+                    </Link>
+                    .
+                  </p>
+                </div>
+              </div>
+
+              {/* Put a product on sale quickly */}
+              <form
+                onSubmit={handleApplyQuickSale}
+                className="bg-white rounded-xl p-4 border border-[#2C2621]/15 mb-6 grid grid-cols-1 sm:grid-cols-12 gap-3 items-end"
+              >
+                <div className="sm:col-span-5">
+                  <label className="text-[10px] tracking-wider uppercase text-[#8C7A6B] font-semibold block mb-1">
+                    Select Piece
+                  </label>
+                  <select
+                    value={quickSaleProductId}
+                    onChange={(e) => setQuickSaleProductId(e.target.value)}
+                    className="w-full bg-[#FAF7F2] border border-[#2C2621]/20 rounded-xl px-3 py-2.5 text-xs text-[#1E1B18] focus:outline-none focus:border-[#1E1B18]"
+                  >
+                    <option value="">Choose a piece to discount…</option>
+                    {products.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name} ({formatNaira(p.price)}
+                        {p.originalPrice && p.originalPrice > p.price
+                          ? ` · Currently on sale from ${formatNaira(p.originalPrice)}`
+                          : ""}
+                        )
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="sm:col-span-4">
+                  <label className="text-[10px] tracking-wider uppercase text-[#8C7A6B] font-semibold block mb-1">
+                    New Sale Price (₦)
+                  </label>
+                  <div className="relative">
+                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-[#1E1B18]">
+                      ₦
+                    </span>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      placeholder="e.g. 25,000"
+                      value={quickSalePrice}
+                      onChange={(e) => {
+                        const raw = e.target.value.replace(/[^0-9]/g, "");
+                        setQuickSalePrice(formatNumberWithCommas(raw));
+                      }}
+                      className="w-full bg-[#FAF7F2] border border-[#2C2621]/20 rounded-xl pl-7 pr-3 py-2.5 text-xs font-semibold text-[#1E1B18] focus:outline-none focus:border-[#1E1B18]"
+                    />
+                  </div>
+                </div>
+
+                <div className="sm:col-span-3">
+                  <button
+                    type="submit"
+                    disabled={quickSaleSaving || !quickSaleProductId || !quickSalePrice}
+                    className="w-full py-2.5 px-4 bg-[#8C6D46] hover:bg-[#1E1B18] disabled:opacity-50 text-white rounded-xl text-[10px] tracking-[0.2em] uppercase font-semibold transition-all"
+                  >
+                    {quickSaleSaving ? "Applying…" : "Put On Sale"}
+                  </button>
+                </div>
+              </form>
+
+              {/* List of items currently on sale */}
+              {products.filter((p) => p.originalPrice && p.originalPrice > p.price).length === 0 ? (
+                <div className="py-10 text-center rounded-xl bg-[#EDE5DC]/40 border border-dashed border-[#2C2621]/15 text-xs text-[#8C7A6B]">
+                  No pieces are currently marked down. Use the selector above to put an item on sale.
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {products
+                    .filter((p) => p.originalPrice && p.originalPrice > p.price)
+                    .map((p) => {
+                      const pct = p.originalPrice
+                        ? Math.round(((p.originalPrice - p.price) / p.originalPrice) * 100)
+                        : 0;
+                      return (
+                        <div
+                          key={p.id}
+                          className="bg-white rounded-xl p-3.5 border border-[#2C2621]/15 flex items-center justify-between gap-3"
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            <div className="relative w-12 h-14 rounded-lg overflow-hidden bg-[#EDE5DC] shrink-0">
+                              {p.image && (
+                                <Image
+                                  src={p.image}
+                                  alt={p.name}
+                                  fill
+                                  sizes="48px"
+                                  className="object-cover"
+                                />
+                              )}
+                            </div>
+                            <div className="min-w-0">
+                              <p className="font-serif text-sm uppercase font-semibold text-[#1E1B18] truncate">
+                                {p.name}
+                              </p>
+                              <div className="flex items-center gap-2 mt-0.5">
+                                <span className="text-xs font-bold text-[#8C6D46]">
+                                  {formatNaira(p.price)}
+                                </span>
+                                <span className="text-[11px] text-[#8C7A6B] line-through">
+                                  {formatNaira(p.originalPrice || 0)}
+                                </span>
+                                <span className="text-[9px] bg-[#8C6D46]/15 text-[#8C6D46] px-1.5 py-0.5 rounded font-bold">
+                                  -{pct}%
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+                          <button
+                            onClick={() => handleEndSale(p)}
+                            className="px-3 py-1.5 rounded-full border border-[#992222]/30 text-[#992222] hover:bg-[#992222] hover:text-white text-[10px] uppercase tracking-wider font-semibold transition-all shrink-0"
+                          >
+                            End Sale
+                          </button>
+                        </div>
+                      );
+                    })}
+                </div>
+              )}
+            </div>
+
+            {/* 2. PROMO CODES MANAGER */}
+            <div className="bg-[#FAF7F2] rounded-2xl p-5 sm:p-7 border border-[#2C2621]/15 shadow-sm">
+              <div className="pb-4 mb-6 border-b border-[#2C2621]/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <span className="text-[9px] tracking-[0.25em] uppercase text-[#8C7A6B] font-semibold block">
+                    CAMPAIGN &amp; VIP CODES
+                  </span>
+                  <h3 className="font-serif text-lg sm:text-2xl uppercase font-semibold text-[#1E1B18]">
+                    Promo Codes ({promoCodes.length})
+                  </h3>
+                  <p className="text-xs text-[#5C4D3C] mt-0.5">
+                    Create codes like BLACKFRIDAY25 or VIP10 for customers to enter in their shopping bag.
+                  </p>
+                </div>
+                <button
+                  onClick={fetchPromoCodes}
+                  className="px-3.5 py-1.5 border border-[#2C2621]/20 hover:border-[#1E1B18] rounded-full text-xs tracking-wider uppercase text-[#1E1B18] bg-white transition-all flex items-center gap-1.5 self-start sm:self-auto shadow-xs"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${loadingPromos ? "animate-spin" : ""}`} />
+                  <span>Refresh</span>
+                </button>
+              </div>
+
+              {/* Create Promo Code Form */}
+              <form
+                onSubmit={handleCreatePromo}
+                className="bg-white rounded-xl p-4 border border-[#2C2621]/15 mb-6 space-y-3"
+              >
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+                  <div>
+                    <label className="text-[10px] tracking-wider uppercase text-[#8C7A6B] font-semibold block mb-1">
+                      Code *
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="e.g. BLACKFRIDAY25"
+                      value={promoForm.code}
+                      onChange={(e) =>
+                        setPromoForm({ ...promoForm, code: e.target.value.toUpperCase() })
+                      }
+                      className="w-full bg-[#FAF7F2] border border-[#2C2621]/20 rounded-xl px-3 py-2 text-xs uppercase font-bold tracking-wider text-[#1E1B18] focus:outline-none focus:border-[#1E1B18]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="text-[10px] tracking-wider uppercase text-[#8C7A6B] font-semibold block mb-1">
+                      Discount Type
+                    </label>
+                    <select
+                      value={promoForm.discount_type}
+                      onChange={(e) =>
+                        setPromoForm({
+                          ...promoForm,
+                          discount_type: e.target.value as "percentage" | "flat",
+                        })
+                      }
+                      className="w-full bg-[#FAF7F2] border border-[#2C2621]/20 rounded-xl px-3 py-2 text-xs text-[#1E1B18] focus:outline-none focus:border-[#1E1B18]"
+                    >
+                      <option value="percentage">Percentage (%)</option>
+                      <option value="flat">Flat Amount (₦)</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="text-[10px] tracking-wider uppercase text-[#8C7A6B] font-semibold block mb-1">
+                      {promoForm.discount_type === "percentage" ? "Percent Off (%) *" : "Amount Off (₦) *"}
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      placeholder={promoForm.discount_type === "percentage" ? "e.g. 25" : "e.g. 5,000"}
+                      value={promoForm.discount_value}
+                      onChange={(e) => {
+                        const raw = e.target.value.replace(/[^0-9]/g, "");
+                        setPromoForm({
+                          ...promoForm,
+                          discount_value: formatNumberWithCommas(raw),
+                        });
+                      }}
+                      className="w-full bg-[#FAF7F2] border border-[#2C2621]/20 rounded-xl px-3 py-2 text-xs font-semibold text-[#1E1B18] focus:outline-none focus:border-[#1E1B18]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="text-[10px] tracking-wider uppercase text-[#8C7A6B] font-semibold block mb-1">
+                      Min. Order (₦ Optional)
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      placeholder="e.g. 50,000"
+                      value={promoForm.min_order_amount}
+                      onChange={(e) => {
+                        const raw = e.target.value.replace(/[^0-9]/g, "");
+                        setPromoForm({
+                          ...promoForm,
+                          min_order_amount: formatNumberWithCommas(raw),
+                        });
+                      }}
+                      className="w-full bg-[#FAF7F2] border border-[#2C2621]/20 rounded-xl px-3 py-2 text-xs text-[#1E1B18] focus:outline-none focus:border-[#1E1B18]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="text-[10px] tracking-wider uppercase text-[#8C7A6B] font-semibold block mb-1">
+                      Expires On (Optional)
+                    </label>
+                    <input
+                      type="date"
+                      value={promoForm.expires_at}
+                      onChange={(e) =>
+                        setPromoForm({ ...promoForm, expires_at: e.target.value })
+                      }
+                      className="w-full bg-[#FAF7F2] border border-[#2C2621]/20 rounded-xl px-3 py-2 text-xs text-[#1E1B18] focus:outline-none focus:border-[#1E1B18]"
+                    />
+                  </div>
+                </div>
+
+                {promoError && (
+                  <p className="text-[10px] text-[#992222] uppercase tracking-wider font-semibold">
+                    {promoError}
+                  </p>
+                )}
+
+                <div className="flex justify-end">
+                  <button
+                    type="submit"
+                    disabled={promoSaving}
+                    className="px-5 py-2.5 bg-[#1E1B18] hover:bg-[#8C6D46] disabled:opacity-50 text-[#FAF7F2] rounded-full text-[10px] tracking-[0.2em] uppercase font-semibold transition-all"
+                  >
+                    {promoSaving ? "Creating…" : "Create Promo Code"}
+                  </button>
+                </div>
+              </form>
+
+              {/* Promo Codes List */}
+              {loadingPromos ? (
+                <div className="py-10 text-center text-xs uppercase tracking-wider text-[#8C7A6B]">
+                  Loading promo codes…
+                </div>
+              ) : promoCodes.length === 0 ? (
+                <div className="py-10 text-center rounded-xl bg-[#EDE5DC]/40 border border-dashed border-[#2C2621]/15 text-xs text-[#8C7A6B]">
+                  No promo codes created yet. Add one above to launch a campaign.
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {promoCodes.map((promo) => (
+                    <div
+                      key={promo.id}
+                      className="bg-white rounded-xl p-4 border border-[#2C2621]/15 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    >
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <span className="font-mono text-xs font-bold tracking-widest uppercase px-3 py-1 rounded-lg bg-[#1E1B18] text-[#FAF7F2]">
+                          {promo.code}
+                        </span>
+                        <span className="text-xs font-semibold text-[#8C6D46]">
+                          {promo.discount_type === "percentage"
+                            ? `${promo.discount_value}% OFF`
+                            : `${formatNaira(promo.discount_value)} OFF`}
+                        </span>
+                        {promo.min_order_amount ? (
+                          <span className="text-[10px] text-[#5C4D3C] bg-[#F4EFEA] px-2 py-0.5 rounded">
+                            Min. {formatNaira(promo.min_order_amount)}
+                          </span>
+                        ) : null}
+                        {promo.expires_at ? (
+                          <span className="text-[10px] text-[#8C7A6B]">
+                            Expires {new Date(promo.expires_at).toLocaleDateString("en-GB")}
+                          </span>
+                        ) : (
+                          <span className="text-[10px] text-[#8C7A6B]">No expiry</span>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <button
+                          onClick={() => handleTogglePromo(promo)}
+                          className={`px-3 py-1 rounded-full text-[10px] uppercase tracking-wider font-semibold transition-all ${
+                            promo.active
+                              ? "bg-[#2A4D33]/15 text-[#2A4D33] hover:bg-[#2A4D33]/25"
+                              : "bg-[#EDE5DC] text-[#8C7A6B] hover:bg-[#2C2621]/15"
+                          }`}
+                        >
+                          {promo.active ? "● Active" : "Paused"}
+                        </button>
+                        <button
+                          onClick={() => handleDeletePromo(promo.id, promo.code)}
+                          className="p-1.5 text-[#8C7A6B] hover:text-[#992222] transition-colors"
+                          title="Delete promo code"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        ) : activeTab === "orders" ? (
           /* ORDERS STUDIO VIEW */
           <div className="bg-[#FAF7F2] rounded-2xl p-5 sm:p-7 border border-[#2C2621]/15 shadow-sm">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-4 mb-6 border-b border-[#2C2621]/10 gap-3">
@@ -1647,6 +2181,57 @@ export default function AdminPage() {
                         className="w-full bg-white border border-[#2C2621]/20 rounded-xl pl-7 pr-3.5 py-2.5 text-xs font-bold text-[#1E1B18] focus:outline-none focus:border-[#1E1B18]"
                       />
                     </div>
+                  </div>
+
+                  {/* SALE PRICING */}
+                  <div className="bg-[#FFF8F0] rounded-xl border border-[#8C6D46]/20 p-3 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <label className="text-[10px] tracking-wider uppercase text-[#8C6D46] font-bold flex items-center gap-1.5">
+                        <Sparkles className="w-3 h-3" /> ON SALE
+                      </label>
+                      <label className="relative inline-flex items-center cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={isOnSale}
+                          onChange={(e) => {
+                            const checked = e.target.checked;
+                            setIsOnSale(checked);
+                            if (!checked) {
+                              setFormData({ ...formData, originalPrice: "" });
+                            } else if (!formData.originalPrice && formData.price) {
+                              setFormData({ ...formData, originalPrice: formData.price });
+                            }
+                          }}
+                          className="sr-only peer"
+                        />
+                        <div className="w-9 h-5 bg-[#2C2621]/20 peer-focus:outline-none rounded-full peer peer-checked:bg-[#8C6D46] transition-colors after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:after:translate-x-4" />
+                      </label>
+                    </div>
+                    {isOnSale && (
+                      <div className="space-y-1.5">
+                        <p className="text-[9px] text-[#8C7A6B] tracking-wider uppercase">
+                          Set the <strong>original (was)</strong> price — the sale price is the Price field above.
+                        </p>
+                        <div className="relative">
+                          <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-[#8C6D46] pointer-events-none">₦</span>
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            placeholder="e.g. 120,000 (original price)"
+                            value={
+                              typeof formData.originalPrice === "number"
+                                ? formatNumberWithCommas(formData.originalPrice)
+                                : (formData.originalPrice as string)
+                            }
+                            onChange={(e) => {
+                              const raw = e.target.value.replace(/[^0-9]/g, "");
+                              setFormData({ ...formData, originalPrice: formatNumberWithCommas(raw) });
+                            }}
+                            className="w-full bg-white border border-[#8C6D46]/30 rounded-xl pl-7 pr-3 py-2 text-xs font-bold text-[#8C6D46] focus:outline-none focus:border-[#8C6D46]"
+                          />
+                        </div>
+                      </div>
+                    )}
                   </div>
 
                   <div>
@@ -3013,6 +3598,12 @@ export default function AdminPage() {
                           <span>QTY: {p.quantity !== undefined ? p.quantity : (p.inStock ? "∞" : "0")}</span>
                           <span className="text-[7px] text-[#8C6D46] underline">RESTOCK</span>
                         </button>
+
+                        {p.originalPrice && p.originalPrice > p.price && (
+                          <span className="text-[8px] tracking-wider uppercase px-2 py-0.5 rounded-full font-bold bg-[#8C6D46] text-[#FAF7F2]">
+                            SALE · -{Math.round(((p.originalPrice - p.price) / p.originalPrice) * 100)}%
+                          </span>
+                        )}
                       </div>
 
                       <h4 className="font-serif text-sm sm:text-base uppercase font-semibold text-[#1E1B18] mt-0.5">
@@ -3057,9 +3648,22 @@ export default function AdminPage() {
                   </div>
 
                   <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
-                    <span className="font-serif text-sm sm:text-base font-semibold text-[#1E1B18]">
-                      {formatNaira(p.price)}
-                    </span>
+                    <div className="text-right">
+                      <span
+                        className={`font-serif text-sm sm:text-base font-semibold block ${
+                          p.originalPrice && p.originalPrice > p.price
+                            ? "text-[#8C6D46]"
+                            : "text-[#1E1B18]"
+                        }`}
+                      >
+                        {formatNaira(p.price)}
+                      </span>
+                      {p.originalPrice && p.originalPrice > p.price && (
+                        <span className="font-serif text-[11px] text-[#8C7A6B] line-through block">
+                          {formatNaira(p.originalPrice)}
+                        </span>
+                      )}
+                    </div>
 
                     <div className="flex items-center gap-1.5">
                       <button

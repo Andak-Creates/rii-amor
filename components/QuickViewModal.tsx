@@ -212,10 +212,26 @@ export default function QuickViewModal({
                 {product.name}
               </h2>
 
-              <div className="flex items-center gap-3 mt-1">
-                <div className="font-serif text-base sm:text-xl font-medium text-[#1E1B18]">
+              <div className="flex items-center flex-wrap gap-2.5 mt-1">
+                <div
+                  className={`font-serif text-base sm:text-xl font-medium ${
+                    product.originalPrice && product.originalPrice > effectivePrice
+                      ? "text-[#8C6D46]"
+                      : "text-[#1E1B18]"
+                  }`}
+                >
                   {effectivePrice > 0 ? formatNaira(effectivePrice) : "Contact for Price"}
                 </div>
+                {product.originalPrice && product.originalPrice > effectivePrice && (
+                  <>
+                    <span className="font-serif text-sm text-[#8C7A6B] line-through">
+                      {formatNaira(product.originalPrice)}
+                    </span>
+                    <span className="text-[9px] uppercase tracking-wider font-bold px-2 py-0.5 rounded-full bg-[#8C6D46]/15 text-[#8C6D46]">
+                      SALE · -{Math.round(((product.originalPrice - effectivePrice) / product.originalPrice) * 100)}%
+                    </span>
+                  </>
+                )}
                 {!isEffectiveInStock ? (
                   <span className="text-[9px] uppercase tracking-wider font-semibold px-2 py-0.5 rounded-full bg-[#992222]/15 text-[#992222]">
                     Sold Out {selectedColor ? `• ${selectedColor}` : ""}

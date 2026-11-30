@@ -107,6 +107,12 @@ export async function PUT(request: Request) {
             ? body.price
             : Number(body.price) || 0
           : undefined,
+      originalPrice:
+        body.originalPrice !== undefined
+          ? body.originalPrice
+            ? Number(body.originalPrice)
+            : (null as unknown as undefined)
+          : undefined,
       quantity:
         body.quantity !== undefined
           ? Number(body.quantity) || 0

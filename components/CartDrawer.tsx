@@ -29,6 +29,11 @@ export default function CartDrawer({
 }: CartDrawerProps) {
   const [promoCode, setPromoCode] = useState("");
   const [discountApplied, setDiscountApplied] = useState(false);
+  const [appliedPromoCode, setAppliedPromoCode] = useState("");
+  const [appliedPromoLabel, setAppliedPromoLabel] = useState("");
+  const [discountAmount, setDiscountAmount] = useState(0);
+  const [promoError, setPromoError] = useState("");
+  const [promoLoading, setPromoLoading] = useState(false);
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [orderComplete, setOrderComplete] = useState(false);
   const [confirmedOrderNumber, setConfirmedOrderNumber] = useState("");
@@ -71,18 +76,51 @@ export default function CartDrawer({
     0
   );
 
-  const discountAmount = discountApplied ? subtotal * 0.1 : 0;
+  const effectiveDiscount = discountApplied ? Math.min(subtotal, discountAmount) : 0;
   // Shipping shown in cart is indicative only — actual fee comes from Pickdropr live quote at checkout
-  const total = subtotal - discountAmount;
+  const total = Math.max(0, subtotal - effectiveDiscount);
 
-  const handleApplyPromo = (e: React.FormEvent) => {
+  const handleApplyPromo = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (
-      promoCode.trim().toUpperCase() === "RII10" ||
-      promoCode.trim().toUpperCase() === "FIRENZE"
-    ) {
-      setDiscountApplied(true);
+    const trimmed = promoCode.trim().toUpperCase();
+    if (!trimmed) return;
+
+    setPromoLoading(true);
+    setPromoError("");
+    try {
+      const res = await fetch("/api/promo-codes/validate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code: trimmed, subtotal }),
+      });
+      const data = await res.json();
+      if (res.ok && data.valid) {
+        setDiscountApplied(true);
+        setAppliedPromoCode(data.code);
+        setAppliedPromoLabel(data.label);
+        setDiscountAmount(data.discountAmount);
+        setPromoError("");
+      } else {
+        setDiscountApplied(false);
+        setAppliedPromoCode("");
+        setAppliedPromoLabel("");
+        setDiscountAmount(0);
+        setPromoError(data.error || "Invalid promo code.");
+      }
+    } catch {
+      setPromoError("Could not verify promo code. Please try again.");
+    } finally {
+      setPromoLoading(false);
     }
+  };
+
+  const handleRemovePromo = () => {
+    setPromoCode("");
+    setDiscountApplied(false);
+    setAppliedPromoCode("");
+    setAppliedPromoLabel("");
+    setDiscountAmount(0);
+    setPromoError("");
   };
 
   const handleOpenCheckout = () => {
@@ -319,23 +357,46 @@ export default function CartDrawer({
               <form onSubmit={handleApplyPromo} className="flex gap-2">
                 <input
                   type="text"
-                  placeholder="PROMO CODE (TRY: RII10)"
+                  placeholder="PROMO CODE"
                   value={promoCode}
-                  onChange={(e) => setPromoCode(e.target.value)}
-                  className="flex-1 bg-white border border-[#2C2621]/20 rounded-lg px-3 py-1.5 text-xs tracking-wider uppercase placeholder:text-[#8C7A6B] focus:outline-none focus:border-[#1E1B18]"
+                  onChange={(e) => {
+                    setPromoCode(e.target.value);
+                    if (promoError) setPromoError("");
+                  }}
+                  disabled={discountApplied}
+                  className="flex-1 bg-white border border-[#2C2621]/20 rounded-lg px-3 py-1.5 text-xs tracking-wider uppercase placeholder:text-[#8C7A6B] focus:outline-none focus:border-[#1E1B18] disabled:bg-[#EDE5DC]/40"
                 />
-                <button
-                  type="submit"
-                  className="px-3 py-1.5 bg-[#EDE5DC] hover:bg-[#1E1B18] text-[#1E1B18] hover:text-[#FAF7F2] rounded-lg text-[10px] tracking-wider uppercase font-medium border border-[#2C2621]/20 transition-all"
-                >
-                  APPLY
-                </button>
+                {discountApplied ? (
+                  <button
+                    type="button"
+                    onClick={handleRemovePromo}
+                    className="px-3 py-1.5 bg-[#992222]/10 hover:bg-[#992222] text-[#992222] hover:text-white rounded-lg text-[10px] tracking-wider uppercase font-medium border border-[#992222]/20 transition-all"
+                  >
+                    REMOVE
+                  </button>
+                ) : (
+                  <button
+                    type="submit"
+                    disabled={promoLoading || !promoCode.trim()}
+                    className="px-3 py-1.5 bg-[#EDE5DC] hover:bg-[#1E1B18] disabled:opacity-50 text-[#1E1B18] hover:text-[#FAF7F2] rounded-lg text-[10px] tracking-wider uppercase font-medium border border-[#2C2621]/20 transition-all"
+                  >
+                    {promoLoading ? "..." : "APPLY"}
+                  </button>
+                )}
               </form>
+
+              {promoError && (
+                <p className="text-[10px] text-[#992222] tracking-wide uppercase font-medium">
+                  {promoError}
+                </p>
+              )}
 
               {discountApplied && (
                 <div className="text-[11px] text-[#2A4D33] tracking-wide flex items-center justify-between font-medium">
-                  <span>VIP PRIVILEGE (10% OFF APPLIED)</span>
-                  <span>-{formatNaira(discountAmount)}</span>
+                  <span>
+                    PROMO {appliedPromoCode} ({appliedPromoLabel})
+                  </span>
+                  <span>-{formatNaira(effectiveDiscount)}</span>
                 </div>
               )}
 
@@ -382,9 +443,9 @@ export default function CartDrawer({
         onClose={() => setCheckoutOpen(false)}
         cart={cart}
         subtotal={subtotal}
-        discount={discountAmount}
+        discount={effectiveDiscount}
         discountApplied={discountApplied}
-        promoCode={promoCode}
+        promoCode={appliedPromoCode || promoCode}
         onOrderComplete={handleOrderComplete}
       />
     </div>

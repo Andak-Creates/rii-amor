@@ -1,4 +1,4 @@
-import { Product, ColorVariant, Order, OrderItem } from "@/data/products";
+import { Product, ColorVariant, Order, OrderItem, PromoCode } from "@/data/products";
 
 const SUPABASE_URL = (
   process.env.SUPABASE_URL ||
@@ -95,6 +95,12 @@ function mapDbToProduct(row: Record<string, unknown>): Product {
     name: (row.name as string) || "Untitled Piece",
     subtitle: (row.subtitle as string) || "",
     price: Number(row.price) || 0,
+    originalPrice:
+      row.original_price !== undefined &&
+      row.original_price !== null &&
+      Number(row.original_price) > 0
+        ? Number(row.original_price)
+        : undefined,
     category: (row.category as Product["category"]) || "sets",
     theme: (row.theme as Product["theme"]) || "Atelier Co-Ords",
     image: (row.image as string) || "",
@@ -131,6 +137,11 @@ function mapProductToDb(p: Product): Record<string, unknown> {
     in_stock: p.inStock,
     is_hero_featured: Boolean(p.isHeroFeatured),
   };
+
+  // Only include original_price if explicitly present
+  if (p.originalPrice !== undefined) {
+    record.original_price = p.originalPrice;
+  }
 
   // Only include quantity if explicitly present
   if (p.quantity !== undefined) {
@@ -260,6 +271,9 @@ export async function updateProductInSupabase(
     if (product.subtitle !== undefined) updatePayload.subtitle = product.subtitle;
     if (product.numberLabel !== undefined) updatePayload.number_label = product.numberLabel;
     if (product.price !== undefined) updatePayload.price = product.price;
+    if (product.originalPrice !== undefined) {
+      updatePayload.original_price = product.originalPrice;
+    }
     if (product.category !== undefined) updatePayload.category = product.category;
     if (product.theme !== undefined) updatePayload.theme = product.theme;
     if (product.image !== undefined) updatePayload.image = product.image;
@@ -722,4 +736,137 @@ export async function updateOrderStatusInSupabase(
     return false;
   }
 }
+
+// ── PROMO CODES ─────────────────────────────────────────────────────────────────
+
+export async function fetchPromoCodesFromSupabase(): Promise<PromoCode[]> {
+  if (!SERVICE_KEY) return [];
+
+  try {
+    const res = await fetch(
+      `${SUPABASE_URL}/rest/v1/promo_codes?select=*&order=created_at.desc`,
+      {
+        headers: getHeaders(),
+        cache: "no-store",
+      }
+    );
+    if (!res.ok) return [];
+    const rows = await res.json();
+    return Array.isArray(rows) ? rows : [];
+  } catch (error) {
+    console.error("Failed to fetch promo codes:", error);
+    return [];
+  }
+}
+
+export async function createPromoCodeInSupabase(promo: {
+  code: string;
+  discount_type: "percentage" | "flat";
+  discount_value: number;
+  min_order_amount?: number | null;
+  expires_at?: string | null;
+}): Promise<{ data: PromoCode | null; error?: string }> {
+  if (!SERVICE_KEY) return { data: null, error: "Database not configured" };
+
+  try {
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/promo_codes`, {
+      method: "POST",
+      headers: {
+        ...getHeaders(),
+        Prefer: "return=representation",
+      },
+      body: JSON.stringify({
+        code: promo.code.trim().toUpperCase(),
+        discount_type: promo.discount_type,
+        discount_value: promo.discount_value,
+        min_order_amount: promo.min_order_amount || null,
+        active: true,
+        expires_at: promo.expires_at || null,
+      }),
+    });
+
+    if (!res.ok) {
+      const errText = await res.text();
+      if (errText.includes("duplicate") || res.status === 409) {
+        return { data: null, error: "This promo code already exists." };
+      }
+      return { data: null, error: "Failed to save promo code." };
+    }
+
+    const rows = await res.json();
+    return { data: Array.isArray(rows) ? rows[0] : rows };
+  } catch (error) {
+    console.error("Supabase promo insert error:", error);
+    return { data: null, error: "Network error creating promo code." };
+  }
+}
+
+export async function updatePromoCodeInSupabase(
+  id: string,
+  updates: { active?: boolean }
+): Promise<boolean> {
+  if (!SERVICE_KEY) return false;
+
+  try {
+    const res = await fetch(
+      `${SUPABASE_URL}/rest/v1/promo_codes?id=eq.${encodeURIComponent(id)}`,
+      {
+        method: "PATCH",
+        headers: {
+          ...getHeaders(),
+          Prefer: "return=minimal",
+        },
+        body: JSON.stringify(updates),
+      }
+    );
+    return res.ok;
+  } catch (error) {
+    console.error("Supabase promo update error:", error);
+    return false;
+  }
+}
+
+export async function deletePromoCodeFromSupabase(id: string): Promise<boolean> {
+  if (!SERVICE_KEY) return false;
+
+  try {
+    const res = await fetch(
+      `${SUPABASE_URL}/rest/v1/promo_codes?id=eq.${encodeURIComponent(id)}`,
+      {
+        method: "DELETE",
+        headers: getHeaders(),
+      }
+    );
+    return res.ok;
+  } catch (error) {
+    console.error("Supabase promo delete error:", error);
+    return false;
+  }
+}
+
+export async function findPromoCodeInSupabase(
+  code: string
+): Promise<PromoCode | null> {
+  if (!SERVICE_KEY) return null;
+
+  try {
+    const normalized = code.trim().toUpperCase();
+    const res = await fetch(
+      `${SUPABASE_URL}/rest/v1/promo_codes?code=eq.${encodeURIComponent(
+        normalized
+      )}&limit=1`,
+      {
+        headers: getHeaders(),
+        cache: "no-store",
+      }
+    );
+    if (!res.ok) return null;
+    const rows = await res.json();
+    return Array.isArray(rows) && rows.length > 0 ? rows[0] : null;
+  } catch (error) {
+    console.error("Failed to lookup promo code:", error);
+    return null;
+  }
+}
+
 

@@ -54,6 +54,17 @@ export interface OrderItem {
   quantity: number;
 }
 
+export interface PromoCode {
+  id: string;
+  code: string;
+  discount_type: "percentage" | "flat";
+  discount_value: number;
+  min_order_amount: number | null;
+  active: boolean;
+  expires_at: string | null;
+  created_at: string;
+}
+
 export interface Order {
   id: string;
   orderNumber: string;

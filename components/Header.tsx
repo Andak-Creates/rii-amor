@@ -105,6 +105,12 @@ export default function Header({
               >
                 JUMPSUITS
               </a>
+              <Link
+                href="/sale"
+                className="text-[#8C6D46] hover:text-[#1E1B18] transition-colors py-1 font-semibold relative after:content-[''] after:absolute after:bottom-0 after:left-0 after:w-0 after:h-[1px] after:bg-[#1E1B18] hover:after:w-full after:transition-all"
+              >
+                SALE
+              </Link>
             </nav>
 
             {/* Wishlist icon */}
@@ -198,6 +204,15 @@ export default function Header({
               >
                 JUMPSUITS
               </a>
+            </li>
+            <li>
+              <Link
+                href="/sale"
+                onClick={() => setMobileMenuOpen(false)}
+                className="block py-1 text-[#8C6D46] font-semibold hover:text-[#1E1B18]"
+              >
+                SALE
+              </Link>
             </li>
             <li className="pt-1 border-t border-[#2C2621]/10">
               <Link

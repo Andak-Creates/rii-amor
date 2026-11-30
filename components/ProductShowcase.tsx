@@ -28,6 +28,7 @@ export default function ProductShowcase({
 
   const categories = [
     { id: "All", label: "All Pieces" },
+    { id: "sale", label: "On Sale" },
     { id: "sets", label: "Two-Piece Sets" },
     { id: "swimwear", label: "Swimwear & Bikinis" },
     { id: "jumpsuits", label: "Jumpsuits & Rompers" },
@@ -49,6 +50,8 @@ export default function ProductShowcase({
   const filteredProducts =
     activeCategory === "All"
       ? products
+      : activeCategory === "sale"
+      ? products.filter((p) => p.originalPrice && p.originalPrice > p.price)
       : products.filter((p) => p.category === activeCategory);
 
   return (
@@ -126,6 +129,12 @@ export default function ProductShowcase({
             const isWishlisted = wishlistIds.includes(product.id);
             const isJustAdded = addedId === product.id;
             const isSoldOut = !product.inStock || (product.quantity !== undefined && product.quantity <= 0);
+            const isOnSale = Boolean(
+              product.originalPrice && product.originalPrice > product.price
+            );
+            const discountPercent = isOnSale && product.originalPrice
+              ? Math.round(((product.originalPrice - product.price) / product.originalPrice) * 100)
+              : 0;
 
             return (
               <div
@@ -149,6 +158,12 @@ export default function ProductShowcase({
                     ) : (
                       <div className="w-full h-full flex items-center justify-center text-[10px] text-[#8C7A6B] uppercase tracking-wider">
                         No photo
+                      </div>
+                    )}
+
+                    {isOnSale && !isSoldOut && (
+                      <div className="absolute top-2 left-2 z-10 bg-[#8C6D46] text-[#FAF7F2] text-[8px] tracking-[0.18em] uppercase px-2 py-0.5 rounded-full font-bold shadow-sm">
+                        SALE {discountPercent > 0 ? `· -${discountPercent}%` : ""}
                       </div>
                     )}
 
@@ -209,8 +224,19 @@ export default function ProductShowcase({
                   <h4 className="font-serif text-sm sm:text-base uppercase font-semibold text-[#1E1B18] mt-1 group-hover:text-[#8C6D46] transition-colors truncate">
                     {product.name}
                   </h4>
-                  <div className="font-serif text-sm font-semibold text-[#1E1B18] mt-0.5">
-                    {product.price > 0 ? formatNaira(product.price) : "Contact for Price"}
+                  <div className="flex items-baseline gap-2 mt-0.5">
+                    <span
+                      className={`font-serif text-sm font-semibold ${
+                        isOnSale ? "text-[#8C6D46]" : "text-[#1E1B18]"
+                      }`}
+                    >
+                      {product.price > 0 ? formatNaira(product.price) : "Contact for Price"}
+                    </span>
+                    {isOnSale && product.originalPrice && (
+                      <span className="font-serif text-xs text-[#8C7A6B] line-through">
+                        {formatNaira(product.originalPrice)}
+                      </span>
+                    )}
                   </div>
 
                   {/* Color Swatches if available */}
